@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+ENV/
+.venv
+
+# Models & Datasets (Do not commit heavy binaries to Git)
+models/
+checkpoints/
+data/raw/
+*.bin
+*.safetensors
+*.gguf
+*.pt
+*.pth
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+*.log
+.env
+data/
