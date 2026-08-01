@@ -19,11 +19,27 @@ class Settings(BaseSettings):
     NLI_MODEL_NAME_EN: str = "cross-encoder/nli-deberta-v3-base"
     NLI_MODEL_NAME_VI: str = "itables/vi-mdeberta-v3-base-xnli"
 
-    # Fine-Tuning LoRA Hyperparameters
+    # Fine-Tuning LoRA Hyperparameters & Adapter Path
+    SFT_ADAPTER_PATH: str = "d:/KLTN/Code/sft_adapter"
+    MODEL_VERSION: str = "llama3.2-3b-sft-dpo-v1"
     LORA_R: int = 16
     LORA_ALPHA: int = 32
     LORA_DROPOUT: float = 0.05
     DPO_BETA: float = 0.1
+
+    # Composite Evaluation Weights
+    WEIGHT_LLM_JUDGE: float = 0.60
+    WEIGHT_CONCEPT_COVERAGE: float = 0.25
+    WEIGHT_ANSWER_RELEVANCE: float = 0.15
+
+    # Overall Composite Score Rating Matrix (0 - 100)
+    COMPREHENSIVE_RATING: Dict[Tuple[float, float], str] = {
+        (90.0, 100.0): "Xuất sắc",
+        (75.0, 89.999): "Tốt / Khá",
+        (60.0, 74.999): "Đạt / Tạm ổn",
+        (45.0, 59.999): "Cần cải thiện",
+        (0.0, 44.999): "Không đạt / Lạc đề"
+    }
 
     # Grading Scales - Scenario A (F1-Score)
     SCENARIO_A_RATING: Dict[Tuple[float, float], str] = {

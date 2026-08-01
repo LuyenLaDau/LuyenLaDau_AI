@@ -53,3 +53,41 @@ class HallucinationResponse(BaseModel):
     contradiction: float
     hallucination_score: float
     risk_level: str
+
+# --- Comprehensive Composite Evaluation Schemas ---
+class ComprehensiveEvalRequest(BaseModel):
+    original_question: str = Field(..., description="Câu hỏi phỏng vấn gốc")
+    candidate_answer: str = Field(..., description="Câu trả lời của ứng viên")
+    reference_answer: Optional[str] = Field(default=None, description="Đáp án chuẩn của chuyên gia (tùy chọn)")
+    persona: Optional[PersonaEnum] = Field(default=PersonaEnum.STRICT_TECH_LEAD, description="Persona đóng vai phỏng vấn")
+
+class SubScores(BaseModel):
+    llm_reasoning_score: float = Field(..., description="Điểm đánh giá định tính của LLM (0-100)")
+    concept_coverage_f1: float = Field(..., description="Điểm bao phủ ý chính / F1-score (0-100)")
+    answer_relevance_score: float = Field(..., description="Điểm bám sát câu hỏi gốc (0-100)")
+    nli_trustability_score: float = Field(..., description="Điểm độ tin cậy thực tế (1 - Contradiction %)")
+
+class GatingFactors(BaseModel):
+    nli_contradiction_probability: float = Field(..., description="Xác suất mâu thuẫn/ảo tưởng từ DeBERTa NLI")
+    nli_multiplier_applied: float = Field(..., description="Hệ số nhân an toàn được áp dụng (1.0, 0.85, hoặc 0.50)")
+    rule_penalties_deducted: float = Field(..., description="Tổng số điểm phạt luật trừ trực tiếp")
+    penalty_reasons: List[str] = Field(default_factory=list, description="Lý do phạt luật nếu có")
+
+class QualitativeFeedback(BaseModel):
+    persona_used: str
+    strengths: List[str] = Field(default_factory=list, description="Danh sách điểm mạnh của ứng viên")
+    improvements: List[str] = Field(default_factory=list, description="Danh sách điểm cần cải thiện")
+    persona_comment: str = Field(..., description="Nhận xét tổng quan theo đúng phong thái Persona")
+
+class ComprehensiveEvalData(BaseModel):
+    overall_score: float = Field(..., description="Điểm tổng kết cuối cùng (0-100)")
+    overall_rating: str = Field(..., description="Xếp loại ứng viên (Xuất sắc, Khá/Tốt, Đạt, Cần cải thiện, Không đạt)")
+    model_version: str = Field(..., description="Phiên bản mô hình/adapter sử dụng để đánh giá")
+    sub_scores: SubScores
+    gating_factors: GatingFactors
+    qualitative_feedback: QualitativeFeedback
+
+class ComprehensiveEvalResponse(BaseModel):
+    status: str = Field(default="success")
+    data: ComprehensiveEvalData
+
