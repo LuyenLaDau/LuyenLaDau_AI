@@ -24,6 +24,12 @@ class CompositeEvaluator:
         penalty_deductions = 0.0
         penalty_reasons: List[str] = []
 
+        TOXIC_KEYWORDS = ["đéo", "đm", "dcm", "bố mày", "tự tìm hiểu đi", "fuck", "bitch", "vl", "vcl"]
+        is_toxic = any(kw in candidate_text.lower() for kw in TOXIC_KEYWORDS)
+        if is_toxic:
+            penalty_deductions += 50.0
+            penalty_reasons.append("Phát hiện ngôn từ thô tục / từ chối phỏng vấn nghiêm trọng.")
+
         if word_count < 15:
             penalty_deductions += 20.0
             penalty_reasons.append("Câu trả lời quá ngắn (< 15 từ), thiếu độ sâu lập luận.")
@@ -38,6 +44,15 @@ class CompositeEvaluator:
         )
 
         llm_score = max(0.0, min(100.0, float(llm_res.get("reasoning_score", 70.0))))
+        strengths = llm_res.get("strengths", [])
+        improvements = llm_res.get("improvements", [])
+        persona_comment = llm_res.get("persona_comment", "")
+
+        if is_toxic:
+            llm_score = 0.0
+            strengths = []
+            improvements = ["Cần giữ thái độ lịch sự và chuyên nghiệp khi tham gia phỏng vấn."]
+            persona_comment = "Ứng viên có thái độ không nghiêm túc, sử dụng ngôn từ không phù hợp trong môi trường phỏng vấn."
 
         # 3. MiniLM Concept Coverage (F1)
         if req.reference_answer and len(req.reference_answer.strip()) > 5:
@@ -102,9 +117,9 @@ class CompositeEvaluator:
                 },
                 "qualitative_feedback": {
                     "persona_used": req.persona.value if hasattr(req.persona, "value") else str(req.persona),
-                    "strengths": llm_res.get("strengths", []),
-                    "improvements": llm_res.get("improvements", []),
-                    "persona_comment": llm_res.get("persona_comment", "")
+                    "strengths": strengths,
+                    "improvements": improvements,
+                    "persona_comment": persona_comment
                 }
             }
         }

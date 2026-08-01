@@ -12,7 +12,7 @@ class OllamaClient:
         self.model = model
         self.generate_url = f"{self.host}/api/generate"
 
-    def generate(self, prompt: str, temperature: float = 0.0, max_tokens: int = 512) -> str:
+    def generate(self, prompt: str, temperature: float = 0.0, max_tokens: int = 512, format_json: bool = False) -> str:
         payload = {
             "model": self.model,
             "prompt": prompt,
@@ -22,6 +22,9 @@ class OllamaClient:
                 "num_predict": max_tokens
             }
         }
+        if format_json:
+            payload["format"] = "json"
+
         try:
             response = httpx.post(self.generate_url, json=payload, timeout=60.0)
             if response.status_code == 200:
@@ -39,7 +42,7 @@ class OllamaClient:
             f"Câu trả lời ứng viên: \"{candidate_answer}\"\n\n"
             f"JSON Output (chỉ xuất JSON array [\"Câu hỏi 1\", \"Câu hỏi 2\", \"Câu hỏi 3\"]):"
         )
-        raw_output = self.generate(prompt, temperature=0.0)
+        raw_output = self.generate(prompt, temperature=0.0, format_json=True)
         try:
             start_idx = raw_output.find("[")
             end_idx = raw_output.rfind("]") + 1
@@ -78,21 +81,22 @@ class OllamaClient:
             f"Câu hỏi phỏng vấn: \"{question}\"\n"
             f"Câu trả lời của ứng viên: \"{candidate_answer}\"\n"
             f"{ref_text}\n"
-            f"Hãy đánh giá câu trả lời trên và xuất kết quả dưới dạng duy nhất một JSON object có cấu trúc như sau:\n"
+            f"Hãy đánh giá câu trả lời trên và xuất kết quả dưới dạng duy nhất một JSON object có các field: reasoning_score (float 0-100), strengths (list str), improvements (list str), persona_comment (str).\n"
+            f"Ví dụ format JSON:\n"
             f"{{\n"
             f'  "reasoning_score": 85.0,\n'
             f'  "strengths": ["Điểm mạnh 1", "Điểm mạnh 2"],\n'
             f'  "improvements": ["Điểm cần cải thiện 1"],\n'
             f'  "persona_comment": "Nhận xét tổng quan theo đúng phong thái giám khảo."\n'
-            f"}}\n\n"
-            f"Lưu ý: Chỉ trả về định dạng JSON thuần túy, không kèm theo văn bản giải thích nào khác."
+            f"}}\n"
         )
-        raw_output = self.generate(prompt, temperature=0.1, max_tokens=768)
+        raw_output = self.generate(prompt, temperature=0.1, max_tokens=768, format_json=True)
         try:
             start_idx = raw_output.find("{")
             end_idx = raw_output.rfind("}") + 1
             if start_idx != -1 and end_idx > start_idx:
-                parsed = json.loads(raw_output[start_idx:end_idx])
+                json_str = raw_output[start_idx:end_idx]
+                parsed = json.loads(json_str)
                 return {
                     "reasoning_score": float(parsed.get("reasoning_score", 70.0)),
                     "strengths": list(parsed.get("strengths", [])),
