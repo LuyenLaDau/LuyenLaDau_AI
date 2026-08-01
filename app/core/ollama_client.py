@@ -62,4 +62,53 @@ class OllamaClient:
         )
         return self.generate(prompt, temperature=0.2)
 
+    def evaluate_candidate_llm_judge(
+        self,
+        question: str,
+        candidate_answer: str,
+        reference_answer: Optional[str] = None,
+        persona_prompt: Optional[str] = None
+    ) -> dict:
+        ref_text = f"Đáp án tham khảo: \"{reference_answer}\"\n" if reference_answer else ""
+        persona_context = f"Phong thái đóng vai: {persona_prompt}\n" if persona_prompt else ""
+        
+        prompt = (
+            f"Bạn là giám khảo phỏng vấn kỹ thuật AI.\n"
+            f"{persona_context}"
+            f"Câu hỏi phỏng vấn: \"{question}\"\n"
+            f"Câu trả lời của ứng viên: \"{candidate_answer}\"\n"
+            f"{ref_text}\n"
+            f"Hãy đánh giá câu trả lời trên và xuất kết quả dưới dạng duy nhất một JSON object có cấu trúc như sau:\n"
+            f"{{\n"
+            f'  "reasoning_score": 85.0,\n'
+            f'  "strengths": ["Điểm mạnh 1", "Điểm mạnh 2"],\n'
+            f'  "improvements": ["Điểm cần cải thiện 1"],\n'
+            f'  "persona_comment": "Nhận xét tổng quan theo đúng phong thái giám khảo."\n'
+            f"}}\n\n"
+            f"Lưu ý: Chỉ trả về định dạng JSON thuần túy, không kèm theo văn bản giải thích nào khác."
+        )
+        raw_output = self.generate(prompt, temperature=0.1, max_tokens=768)
+        try:
+            start_idx = raw_output.find("{")
+            end_idx = raw_output.rfind("}") + 1
+            if start_idx != -1 and end_idx > start_idx:
+                parsed = json.loads(raw_output[start_idx:end_idx])
+                return {
+                    "reasoning_score": float(parsed.get("reasoning_score", 70.0)),
+                    "strengths": list(parsed.get("strengths", [])),
+                    "improvements": list(parsed.get("improvements", [])),
+                    "persona_comment": str(parsed.get("persona_comment", "Câu trả lời khá ổn nhưng cần trau dồi thêm."))
+                }
+        except Exception as e:
+            print(f"[LLM Judge Parsing Error] {e}")
+
+        # Fallback if parsing fails
+        return {
+            "reasoning_score": 70.0,
+            "strengths": ["Ứng viên đã nỗ lực trả lời câu hỏi."],
+            "improvements": ["Cần làm rõ hơn kiến thức chuyên môn và cấu trúc câu trả lời."],
+            "persona_comment": "Câu trả lời tạm ổn nhưng chưa thực sự ấn tượng."
+        }
+
 ollama_client = OllamaClient()
+
