@@ -118,6 +118,7 @@ class OllamaClient:
         self,
         persona_prompt: str,
         target_role: str,
+        seniority_level: str = "junior",
         job_description: Optional[str] = None,
         cv_summary: Optional[str] = None
     ) -> dict:
@@ -126,10 +127,11 @@ class OllamaClient:
 
         prompt = (
             f"{persona_prompt}\n\n"
-            f"Bạn đang bắt đầu buổi phỏng vấn thử cho vị trí: {target_role}.\n"
+            f"Bạn đang bắt đầu buổi phỏng vấn thử cho vị trí: {target_role} (Cấp độ/Trình độ: {seniority_level.upper()}).\n"
             f"{jd_text}"
             f"{cv_text}\n"
-            f"Hãy đưa ra lời chào mở đầu chuyên nghiệp (1-2 câu) đúng phong thái Persona và câu hỏi phỏng vấn đầu tiên trúng trọng tâm.\n"
+            f"Nhiệm vụ: Hãy đưa ra lời chào mở đầu đúng phong thái Persona (tự xưng danh bằng chức danh Persona của bạn, tuyệt đối không dùng placeholder như [Tên của bạn]).\n"
+            f"Sau đó đặt câu hỏi phỏng vấn mở đầu phù hợp với vị trí {target_role} và cấp độ {seniority_level.upper()}.\n"
             f"Xuất kết quả duy nhất dưới dạng JSON Object:\n"
             f"{{\n"
             f'  "greeting": "Lời chào mở đầu...",\n'
@@ -144,22 +146,23 @@ class OllamaClient:
                 parsed = json.loads(raw[start_idx:end_idx])
                 return {
                     "greeting": str(parsed.get("greeting", "Chào bạn, hoan nghênh bạn đến với buổi phỏng vấn.")),
-                    "first_question": str(parsed.get("first_question", f"Hãy giới thiệu bản thân và kinh nghiệm liên quan đến vị trí {target_role}."))
+                    "first_question": str(parsed.get("first_question", f"Hãy giới thiệu bản thân và kinh nghiệm liên quan đến vị trí {target_role} cấp độ {seniority_level.upper()}."))
                 }
         except Exception as e:
             print(f"[Interview Start Parsing Error] {e}")
 
         return {
             "greeting": "Chào bạn, hoan nghênh bạn tham gia buổi phỏng vấn hôm nay.",
-            "first_question": f"Hãy giới thiệu bản thân và lý do bạn muốn ứng tuyển vị trí {target_role}."
+            "first_question": f"Hãy giới thiệu bản thân và lý do bạn muốn ứng tuyển vị trí {target_role} ({seniority_level.upper()})."
         }
 
     def generate_interview_turn(
         self,
         persona_prompt: str,
         target_role: str,
-        history_text: str,
-        candidate_answer: str,
+        seniority_level: str = "junior",
+        history_text: str = "",
+        candidate_answer: str = "",
         context_docs: Optional[List[str]] = None
     ) -> str:
         ref_docs = "\n---\n".join(context_docs) if context_docs else ""
@@ -167,32 +170,35 @@ class OllamaClient:
 
         prompt = (
             f"{persona_prompt}\n\n"
-            f"Buổi phỏng vấn vị trí: {target_role}\n"
+            f"Buổi phỏng vấn vị trí: {target_role} (Cấp độ kỳ vọng: {seniority_level.upper()})\n"
             f"{doc_prompt}"
             f"Nhật ký phỏng vấn trước đó:\n{history_text}\n\n"
             f"Câu trả lời mới nhất của ứng viên: \"{candidate_answer}\"\n\n"
-            f"Nhiệm vụ: Nhận xét ngắn gọn hoặc xoáy vào câu trả lời của ứng viên, sau đó đưa ra câu hỏi tiếp theo (có thể hỏi sâu hơn hoặc chuyển sang chủ đề mới phù hợp với vị trí {target_role}).\n"
-            f"Phong thái: Đóng đúng vai Persona, xưng hô phù hợp.\n"
+            f"Nhiệm vụ:\n"
+            f"1. Đánh giá câu trả lời mới nhất của ứng viên dựa trên kỳ vọng cấp độ {seniority_level.upper()}.\n"
+            f"2. Nhận xét ngắn gọn, chỉ rõ điểm trúng hoặc thiếu sót kỹ thuật.\n"
+            f"3. Đặt câu hỏi phỏng vấn tiếp theo chuẩn chuẩn mực cho cấp độ {seniority_level.upper()} (dựa trên Tài liệu tham khảo nếu có).\n"
+            f"Phong thái: Đóng đúng vai Persona, xưng hô phù hợp, tuyệt đối không dùng placeholder.\n"
             f"Trả lời:"
         )
         res = self.generate(prompt, temperature=0.3, max_tokens=512)
         if res and res.strip():
             return res.strip()
         
-        return f"Cảm ơn câu trả lời của bạn. Bạn có thể giải thích chi tiết hơn hoặc đưa ra ví dụ thực tế liên quan đến vị trí {target_role} không?"
-
+        return f"Cảm ơn câu trả lời của bạn. Bạn có thể giải thích chi tiết hơn hoặc đưa ra ví dụ thực tế liên quan đến vị trí {target_role} ({seniority_level.upper()}) không?"
 
     def generate_interview_finalize(
         self,
         persona_prompt: str,
         target_role: str,
-        history_text: str
+        seniority_level: str = "junior",
+        history_text: str = ""
     ) -> dict:
         prompt = (
             f"{persona_prompt}\n\n"
-            f"Buổi phỏng vấn thử cho vị trí {target_role} đã kết thúc.\n"
+            f"Buổi phỏng vấn thử cho vị trí {target_role} (Cấp độ kỳ vọng: {seniority_level.upper()}) đã kết thúc.\n"
             f"Dưới đây là toàn bộ nhật ký trao đổi:\n{history_text}\n\n"
-            f"Hãy đánh giá tổng quan toàn bộ buổi phỏng vấn và xuất dưới dạng JSON Object duy nhất có các trường:\n"
+            f"Hãy đánh giá tổng quan toàn bộ buổi phỏng vấn dựa trên tiêu chuẩn năng lực của cấp độ {seniority_level.upper()} và xuất dưới dạng JSON Object duy nhất có các trường:\n"
             f"- overall_score: float từ 0 đến 100\n"
             f"- strengths: danh sách chuỗi các điểm mạnh\n"
             f"- weaknesses: danh sách chuỗi các điểm yếu\n"

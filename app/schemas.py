@@ -8,6 +8,16 @@ class PersonaEnum(str, Enum):
     SENIOR_ENGINEER = "senior_engineer"
     PRODUCT_MANAGER = "product_manager"
 
+    @classmethod
+    def _missing_(cls, value: object):
+        if isinstance(value, str):
+            val_lower = value.lower()
+            for member in cls:
+                if member.value == val_lower or member.name == value.upper():
+                    return member
+        return None
+
+
 # --- Evaluate Schemas ---
 class ScenarioARequest(BaseModel):
     candidate_answer: str = Field(..., description="Câu trả lời của ứng viên")
@@ -91,6 +101,23 @@ class ComprehensiveEvalResponse(BaseModel):
     status: str = Field(default="success")
     data: ComprehensiveEvalData
 
+class SeniorityLevelEnum(str, Enum):
+    INTERN = "intern"
+    FRESHER = "fresher"
+    JUNIOR = "junior"
+    MID = "mid"
+    SENIOR = "senior"
+    LEAD = "lead"
+
+    @classmethod
+    def _missing_(cls, value: object):
+        if isinstance(value, str):
+            val_lower = value.lower()
+            for member in cls:
+                if member.value == val_lower or member.name == value.upper():
+                    return member
+        return None
+
 # --- Mock Interview Schemas ---
 class TurnMessage(BaseModel):
     sender: str = Field(..., description="Người gửi: 'user' hoặc 'persona'")
@@ -99,18 +126,22 @@ class TurnMessage(BaseModel):
 class InterviewStartRequest(BaseModel):
     persona: Optional[PersonaEnum] = Field(default=PersonaEnum.STRICT_TECH_LEAD, description="Persona AI phỏng vấn")
     target_role: Optional[str] = Field(default="Backend Software Engineer", description="Vị trí ứng tuyển")
+    seniority_level: Optional[SeniorityLevelEnum] = Field(default=SeniorityLevelEnum.JUNIOR, description="Trình độ/Cấp độ kinh nghiệm")
     job_description: Optional[str] = Field(default=None, description="Mô tả công việc (JD)")
     cv_summary: Optional[str] = Field(default=None, description="Tóm tắt CV ứng viên")
 
 class InterviewStartResponse(BaseModel):
     status: str = Field(default="success")
     persona_used: str
+    target_role: str
+    seniority_level: str
     greeting: str = Field(..., description="Lời chào mừng mở đầu buổi phỏng vấn theo đúng phong thái Persona")
     first_question: str = Field(..., description="Câu hỏi mở đầu phỏng vấn")
 
 class InterviewTurnRequest(BaseModel):
     persona: Optional[PersonaEnum] = Field(default=PersonaEnum.STRICT_TECH_LEAD, description="Persona AI phỏng vấn")
     target_role: Optional[str] = Field(default="Backend Software Engineer", description="Vị trí ứng tuyển")
+    seniority_level: Optional[SeniorityLevelEnum] = Field(default=SeniorityLevelEnum.JUNIOR, description="Trình độ/Cấp độ kinh nghiệm")
     history: List[TurnMessage] = Field(default_factory=list, description="Lịch sử các lượt trao đổi trước đó")
     candidate_answer: str = Field(..., description="Câu trả lời mới nhất của ứng viên")
     context_documents: Optional[List[str]] = Field(default=None, description="Tài liệu tham khảo bổ sung (RAG)")
@@ -124,6 +155,7 @@ class InterviewTurnResponse(BaseModel):
 class InterviewFinalizeRequest(BaseModel):
     persona: Optional[PersonaEnum] = Field(default=PersonaEnum.STRICT_TECH_LEAD, description="Persona AI phỏng vấn")
     target_role: Optional[str] = Field(default="Backend Software Engineer", description="Vị trí ứng tuyển")
+    seniority_level: Optional[SeniorityLevelEnum] = Field(default=SeniorityLevelEnum.JUNIOR, description="Trình độ/Cấp độ kinh nghiệm")
     history: List[TurnMessage] = Field(..., description="Toàn bộ nhật ký cuộc phỏng vấn")
 
 class InterviewFinalizeData(BaseModel):

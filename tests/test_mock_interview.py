@@ -9,6 +9,7 @@ def test_mock_interview_start_endpoint():
     payload = {
         "persona": PersonaEnum.STRICT_TECH_LEAD.value,
         "target_role": "Backend Engineer",
+        "seniority_level": "senior",
         "job_description": "Cần 2+ năm kinh nghiệm Java Spring Boot và PostgreSQL.",
         "cv_summary": "Có kinh nghiệm xây dựng RESTful API và làm việc với microservices."
     }
@@ -17,6 +18,8 @@ def test_mock_interview_start_endpoint():
     data = response.json()
     assert data["status"] == "success"
     assert data["persona_used"] == PersonaEnum.STRICT_TECH_LEAD.value
+    assert data["target_role"] == "Backend Engineer"
+    assert data["seniority_level"] == "senior"
     assert len(data["greeting"]) > 0
     assert len(data["first_question"]) > 0
 

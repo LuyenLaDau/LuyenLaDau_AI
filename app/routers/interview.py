@@ -21,16 +21,18 @@ def _resolve_rating(score: float) -> str:
 def start_interview(req: InterviewStartRequest):
     """
     Bắt đầu buổi phỏng vấn thử:
-    Sinh lời chào mở đầu và câu hỏi phỏng vấn đầu tiên dựa trên Persona & vị trí ứng tuyển.
+    Sinh lời chào mở đầu và câu hỏi phỏng vấn đầu tiên dựa trên Persona, vị trí ứng tuyển & cấp độ kinh nghiệm.
     """
     try:
         persona = req.persona or PersonaEnum.STRICT_TECH_LEAD
         persona_prompt = get_persona_prompt(persona.value)
         target_role = req.target_role or "Software Engineer"
+        seniority = req.seniority_level.value if req.seniority_level else "junior"
 
         res = ollama_client.generate_interview_start(
             persona_prompt=persona_prompt,
             target_role=target_role,
+            seniority_level=seniority,
             job_description=req.job_description,
             cv_summary=req.cv_summary
         )
@@ -38,6 +40,8 @@ def start_interview(req: InterviewStartRequest):
         return {
             "status": "success",
             "persona_used": persona.value,
+            "target_role": target_role,
+            "seniority_level": seniority,
             "greeting": res["greeting"],
             "first_question": res["first_question"]
         }
@@ -54,6 +58,7 @@ def process_interview_turn(req: InterviewTurnRequest):
         persona = req.persona or PersonaEnum.STRICT_TECH_LEAD
         persona_prompt = get_persona_prompt(persona.value)
         target_role = req.target_role or "Software Engineer"
+        seniority = req.seniority_level.value if req.seniority_level else "junior"
 
         # Format conversation history
         history_lines = []
@@ -62,12 +67,26 @@ def process_interview_turn(req: InterviewTurnRequest):
             history_lines.append(f"{sender_tag}: {msg.content}")
         history_text = "\n".join(history_lines) if history_lines else "Chưa có cuộc hội thoại trước đó."
 
+        # RAG Retrieval via pgvector / MiniLM
+        retrieved_docs = list(req.context_documents) if req.context_documents else []
+        if not retrieved_docs:
+            try:
+                from app.core.embeddings import embedding_engine
+                from app.core.vector_store import vector_store
+                query_vector = embedding_engine.encode([req.candidate_answer])[0].cpu().tolist()
+                vector_results = vector_store.similarity_search(query_vector, top_k=3)
+                if vector_results:
+                    retrieved_docs.extend([r["content"] for r in vector_results])
+            except Exception as e:
+                print(f"[RAG Retrieval Warning] {e}")
+
         interviewer_reply = ollama_client.generate_interview_turn(
             persona_prompt=persona_prompt,
             target_role=target_role,
+            seniority_level=seniority,
             history_text=history_text,
             candidate_answer=req.candidate_answer,
-            context_docs=req.context_documents
+            context_docs=retrieved_docs
         )
 
         return {
@@ -89,6 +108,7 @@ def finalize_interview_feedback(req: InterviewFinalizeRequest):
         persona = req.persona or PersonaEnum.STRICT_TECH_LEAD
         persona_prompt = get_persona_prompt(persona.value)
         target_role = req.target_role or "Software Engineer"
+        seniority = req.seniority_level.value if req.seniority_level else "junior"
 
         history_lines = []
         for msg in req.history:
@@ -99,6 +119,7 @@ def finalize_interview_feedback(req: InterviewFinalizeRequest):
         summary_res = ollama_client.generate_interview_finalize(
             persona_prompt=persona_prompt,
             target_role=target_role,
+            seniority_level=seniority,
             history_text=history_text
         )
 
