@@ -1,6 +1,6 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.routers import evaluate, rag, hallucination
+from app.routers import evaluate, rag, hallucination, interview
 
 app = FastAPI(
     title="AI Candidate Answer Evaluation & Hallucination Control API",
@@ -21,6 +21,8 @@ app.add_middleware(
 app.include_router(evaluate.router)
 app.include_router(rag.router)
 app.include_router(hallucination.router)
+app.include_router(interview.router)
+
 
 @app.get("/")
 def root_health_check():

@@ -91,3 +91,51 @@ class ComprehensiveEvalResponse(BaseModel):
     status: str = Field(default="success")
     data: ComprehensiveEvalData
 
+# --- Mock Interview Schemas ---
+class TurnMessage(BaseModel):
+    sender: str = Field(..., description="Người gửi: 'user' hoặc 'persona'")
+    content: str = Field(..., description="Nội dung lời thoại/câu hỏi/câu trả lời")
+
+class InterviewStartRequest(BaseModel):
+    persona: Optional[PersonaEnum] = Field(default=PersonaEnum.STRICT_TECH_LEAD, description="Persona AI phỏng vấn")
+    target_role: Optional[str] = Field(default="Backend Software Engineer", description="Vị trí ứng tuyển")
+    job_description: Optional[str] = Field(default=None, description="Mô tả công việc (JD)")
+    cv_summary: Optional[str] = Field(default=None, description="Tóm tắt CV ứng viên")
+
+class InterviewStartResponse(BaseModel):
+    status: str = Field(default="success")
+    persona_used: str
+    greeting: str = Field(..., description="Lời chào mừng mở đầu buổi phỏng vấn theo đúng phong thái Persona")
+    first_question: str = Field(..., description="Câu hỏi mở đầu phỏng vấn")
+
+class InterviewTurnRequest(BaseModel):
+    persona: Optional[PersonaEnum] = Field(default=PersonaEnum.STRICT_TECH_LEAD, description="Persona AI phỏng vấn")
+    target_role: Optional[str] = Field(default="Backend Software Engineer", description="Vị trí ứng tuyển")
+    history: List[TurnMessage] = Field(default_factory=list, description="Lịch sử các lượt trao đổi trước đó")
+    candidate_answer: str = Field(..., description="Câu trả lời mới nhất của ứng viên")
+    context_documents: Optional[List[str]] = Field(default=None, description="Tài liệu tham khảo bổ sung (RAG)")
+
+class InterviewTurnResponse(BaseModel):
+    status: str = Field(default="success")
+    persona_used: str
+    interviewer_reply: str = Field(..., description="Lời đáp/câu hỏi xoáy tiếp theo từ người phỏng vấn AI")
+    is_followup: bool = Field(default=True, description="True nếu AI đặt câu hỏi đào sâu, False nếu chuyển chủ đề")
+
+class InterviewFinalizeRequest(BaseModel):
+    persona: Optional[PersonaEnum] = Field(default=PersonaEnum.STRICT_TECH_LEAD, description="Persona AI phỏng vấn")
+    target_role: Optional[str] = Field(default="Backend Software Engineer", description="Vị trí ứng tuyển")
+    history: List[TurnMessage] = Field(..., description="Toàn bộ nhật ký cuộc phỏng vấn")
+
+class InterviewFinalizeData(BaseModel):
+    overall_score: float = Field(..., description="Điểm đánh giá tổng kết buổi phỏng vấn (0-100)")
+    overall_rating: str = Field(..., description="Xếp loại ứng viên")
+    strengths: List[str] = Field(default_factory=list, description="Các điểm mạnh nổi bật của ứng viên")
+    weaknesses: List[str] = Field(default_factory=list, description="Các điểm yếu / lỗ hổng kiến thức")
+    recommendations: List[str] = Field(default_factory=list, description="Lời khuyên và hướng cải thiện")
+    summary_comment: str = Field(..., description="Nhận xét tổng kết toàn buổi phỏng vấn theo đúng phong thái Persona")
+
+class InterviewFinalizeResponse(BaseModel):
+    status: str = Field(default="success")
+    data: InterviewFinalizeData
+
+

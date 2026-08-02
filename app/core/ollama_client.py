@@ -114,5 +114,123 @@ class OllamaClient:
             "persona_comment": "Câu trả lời tạm ổn nhưng chưa thực sự ấn tượng."
         }
 
+    def generate_interview_start(
+        self,
+        persona_prompt: str,
+        target_role: str,
+        job_description: Optional[str] = None,
+        cv_summary: Optional[str] = None
+    ) -> dict:
+        jd_text = f"Mô tả công việc (JD): {job_description}\n" if job_description else ""
+        cv_text = f"Tóm tắt CV ứng viên: {cv_summary}\n" if cv_summary else ""
+
+        prompt = (
+            f"{persona_prompt}\n\n"
+            f"Bạn đang bắt đầu buổi phỏng vấn thử cho vị trí: {target_role}.\n"
+            f"{jd_text}"
+            f"{cv_text}\n"
+            f"Hãy đưa ra lời chào mở đầu chuyên nghiệp (1-2 câu) đúng phong thái Persona và câu hỏi phỏng vấn đầu tiên trúng trọng tâm.\n"
+            f"Xuất kết quả duy nhất dưới dạng JSON Object:\n"
+            f"{{\n"
+            f'  "greeting": "Lời chào mở đầu...",\n'
+            f'  "first_question": "Câu hỏi phỏng vấn mở đầu..."\n'
+            f"}}\n"
+        )
+        raw = self.generate(prompt, temperature=0.3, max_tokens=512, format_json=True)
+        try:
+            start_idx = raw.find("{")
+            end_idx = raw.rfind("}") + 1
+            if start_idx != -1 and end_idx > start_idx:
+                parsed = json.loads(raw[start_idx:end_idx])
+                return {
+                    "greeting": str(parsed.get("greeting", "Chào bạn, hoan nghênh bạn đến với buổi phỏng vấn.")),
+                    "first_question": str(parsed.get("first_question", f"Hãy giới thiệu bản thân và kinh nghiệm liên quan đến vị trí {target_role}."))
+                }
+        except Exception as e:
+            print(f"[Interview Start Parsing Error] {e}")
+
+        return {
+            "greeting": "Chào bạn, hoan nghênh bạn tham gia buổi phỏng vấn hôm nay.",
+            "first_question": f"Hãy giới thiệu bản thân và lý do bạn muốn ứng tuyển vị trí {target_role}."
+        }
+
+    def generate_interview_turn(
+        self,
+        persona_prompt: str,
+        target_role: str,
+        history_text: str,
+        candidate_answer: str,
+        context_docs: Optional[List[str]] = None
+    ) -> str:
+        ref_docs = "\n---\n".join(context_docs) if context_docs else ""
+        doc_prompt = f"Tài liệu tham khảo chuyên môn:\n{ref_docs}\n\n" if ref_docs else ""
+
+        prompt = (
+            f"{persona_prompt}\n\n"
+            f"Buổi phỏng vấn vị trí: {target_role}\n"
+            f"{doc_prompt}"
+            f"Nhật ký phỏng vấn trước đó:\n{history_text}\n\n"
+            f"Câu trả lời mới nhất của ứng viên: \"{candidate_answer}\"\n\n"
+            f"Nhiệm vụ: Nhận xét ngắn gọn hoặc xoáy vào câu trả lời của ứng viên, sau đó đưa ra câu hỏi tiếp theo (có thể hỏi sâu hơn hoặc chuyển sang chủ đề mới phù hợp với vị trí {target_role}).\n"
+            f"Phong thái: Đóng đúng vai Persona, xưng hô phù hợp.\n"
+            f"Trả lời:"
+        )
+        res = self.generate(prompt, temperature=0.3, max_tokens=512)
+        if res and res.strip():
+            return res.strip()
+        
+        return f"Cảm ơn câu trả lời của bạn. Bạn có thể giải thích chi tiết hơn hoặc đưa ra ví dụ thực tế liên quan đến vị trí {target_role} không?"
+
+
+    def generate_interview_finalize(
+        self,
+        persona_prompt: str,
+        target_role: str,
+        history_text: str
+    ) -> dict:
+        prompt = (
+            f"{persona_prompt}\n\n"
+            f"Buổi phỏng vấn thử cho vị trí {target_role} đã kết thúc.\n"
+            f"Dưới đây là toàn bộ nhật ký trao đổi:\n{history_text}\n\n"
+            f"Hãy đánh giá tổng quan toàn bộ buổi phỏng vấn và xuất dưới dạng JSON Object duy nhất có các trường:\n"
+            f"- overall_score: float từ 0 đến 100\n"
+            f"- strengths: danh sách chuỗi các điểm mạnh\n"
+            f"- weaknesses: danh sách chuỗi các điểm yếu\n"
+            f"- recommendations: danh sách chuỗi các lời khuyên cải thiện\n"
+            f"- summary_comment: chuỗi nhận xét tổng kết theo đúng phong thái Persona\n\n"
+            f"Ví dụ JSON:\n"
+            f"{{\n"
+            f'  "overall_score": 82.5,\n'
+            f'  "strengths": ["Nắm chắc lý thuyết cốt lõi", "Diễn đạt rõ ràng"],\n'
+            f'  "weaknesses": ["Thiếu kinh nghiệm xử lý corner cases"],\n'
+            f'  "recommendations": ["Tìm hiểu thêm về Distributed Locking", "Thực hành tối ưu SQL"],\n'
+            f'  "summary_comment": "Nhận xét tổng kết..."\n'
+            f"}}\n"
+        )
+        raw = self.generate(prompt, temperature=0.2, max_tokens=768, format_json=True)
+        try:
+            start_idx = raw.find("{")
+            end_idx = raw.rfind("}") + 1
+            if start_idx != -1 and end_idx > start_idx:
+                parsed = json.loads(raw[start_idx:end_idx])
+                return {
+                    "overall_score": float(parsed.get("overall_score", 75.0)),
+                    "strengths": list(parsed.get("strengths", [])),
+                    "weaknesses": list(parsed.get("weaknesses", [])),
+                    "recommendations": list(parsed.get("recommendations", [])),
+                    "summary_comment": str(parsed.get("summary_comment", "Buổi phỏng vấn hoàn thành ở mức tạm ổn."))
+                }
+        except Exception as e:
+            print(f"[Interview Finalize Parsing Error] {e}")
+
+        return {
+            "overall_score": 70.0,
+            "strengths": ["Ứng viên thể hiện thái độ tốt trong suốt buổi phỏng vấn."],
+            "weaknesses": ["Cần bổ sung kiến thức thực chiến và cấu trúc câu trả lời mạch lạc hơn."],
+            "recommendations": ["Ôn tập lại kiến thức chuyên môn cốt lõi."],
+            "summary_comment": "Buổi phỏng vấn hoàn thành. Hãy rèn luyện thêm để đạt kết quả cao hơn."
+        }
+
 ollama_client = OllamaClient()
+
 
