@@ -71,14 +71,18 @@ def process_interview_turn(req: InterviewTurnRequest):
             history_lines.append(f"{sender_tag}: {msg.content}")
         history_text = "\n".join(history_lines) if history_lines else "Chưa có cuộc hội thoại trước đó."
 
-        # RAG Retrieval via pgvector / MiniLM
+        # RAG Retrieval via pgvector / MiniLM with role-scoped query guard
         retrieved_docs = list(req.context_documents) if req.context_documents else []
-        if not retrieved_docs:
+        ans_clean = req.candidate_answer.strip().lower()
+        is_meta_cmd = any(phrase in ans_clean for phrase in ["đổi câu hỏi", "chuyển câu", "qua câu", "không biết", "hi", "hello"]) or len(ans_clean) < 15
+        
+        if not retrieved_docs and not is_meta_cmd:
             try:
                 from app.core.embeddings import embedding_engine
                 from app.core.vector_store import vector_store
-                query_vector = embedding_engine.encode([req.candidate_answer])[0].cpu().tolist()
-                vector_results = vector_store.similarity_search(query_vector, top_k=3)
+                scoped_query = f"{target_role} {req.candidate_answer}"
+                query_vector = embedding_engine.encode([scoped_query])[0].cpu().tolist()
+                vector_results = vector_store.similarity_search(query_vector, top_k=2)
                 if vector_results:
                     retrieved_docs.extend([r["content"] for r in vector_results])
             except Exception as e:
@@ -90,6 +94,7 @@ def process_interview_turn(req: InterviewTurnRequest):
             seniority_level=seniority,
             history_text=history_text,
             candidate_answer=req.candidate_answer,
+            job_description=req.job_description,
             context_docs=retrieved_docs
         )
 
@@ -137,6 +142,13 @@ def finalize_interview_feedback(req: InterviewFinalizeRequest):
             "data": InterviewFinalizeData(
                 overall_score=score,
                 overall_rating=rating,
+                technical_score=summary_res.get("technical_score"),
+                communication_score=summary_res.get("communication_score"),
+                problem_solving_score=summary_res.get("problem_solving_score"),
+                system_design_score=summary_res.get("system_design_score"),
+                confidence_score=summary_res.get("confidence_score"),
+                culture_fit_score=summary_res.get("culture_fit_score"),
+                rubrics=summary_res.get("rubrics", []),
                 strengths=summary_res["strengths"],
                 weaknesses=summary_res["weaknesses"],
                 recommendations=summary_res["recommendations"],

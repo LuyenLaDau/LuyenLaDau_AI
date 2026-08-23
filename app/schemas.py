@@ -144,6 +144,7 @@ class InterviewTurnRequest(BaseModel):
     seniority_level: Optional[SeniorityLevelEnum] = Field(default=SeniorityLevelEnum.JUNIOR, description="Trình độ/Cấp độ kinh nghiệm")
     history: List[TurnMessage] = Field(default_factory=list, description="Lịch sử các lượt trao đổi trước đó")
     candidate_answer: str = Field(..., description="Câu trả lời mới nhất của ứng viên")
+    job_description: Optional[str] = Field(default=None, description="Mô tả công việc (JD) hoặc ngữ cảnh")
     context_documents: Optional[List[str]] = Field(default=None, description="Tài liệu tham khảo bổ sung (RAG)")
 
 class InterviewTurnResponse(BaseModel):
@@ -158,9 +159,23 @@ class InterviewFinalizeRequest(BaseModel):
     seniority_level: Optional[SeniorityLevelEnum] = Field(default=SeniorityLevelEnum.JUNIOR, description="Trình độ/Cấp độ kinh nghiệm")
     history: List[TurnMessage] = Field(..., description="Toàn bộ nhật ký cuộc phỏng vấn")
 
+class RubricItemSchema(BaseModel):
+    name: str
+    score: float
+    max_score: float = 20.0
+    status: Optional[str] = "good"
+    feedback: str
+
 class InterviewFinalizeData(BaseModel):
     overall_score: float = Field(..., description="Điểm đánh giá tổng kết buổi phỏng vấn (0-100)")
     overall_rating: str = Field(..., description="Xếp loại ứng viên")
+    technical_score: Optional[float] = Field(default=None, description="Điểm kỹ thuật chuyên sâu (0-100)")
+    communication_score: Optional[float] = Field(default=None, description="Điểm khả năng giao tiếp (0-100)")
+    problem_solving_score: Optional[float] = Field(default=None, description="Điểm tư duy giải quyết vấn đề (0-100)")
+    system_design_score: Optional[float] = Field(default=None, description="Điểm tư duy thiết kế hệ thống (0-100)")
+    confidence_score: Optional[float] = Field(default=None, description="Điểm mức độ tự tin (0-100)")
+    culture_fit_score: Optional[float] = Field(default=None, description="Điểm độ phù hợp văn hóa (0-100)")
+    rubrics: Optional[List[RubricItemSchema]] = Field(default_factory=list, description="Chi tiết các tiêu chí rubric")
     strengths: List[str] = Field(default_factory=list, description="Các điểm mạnh nổi bật của ứng viên")
     weaknesses: List[str] = Field(default_factory=list, description="Các điểm yếu / lỗ hổng kiến thức")
     recommendations: List[str] = Field(default_factory=list, description="Lời khuyên và hướng cải thiện")

@@ -54,7 +54,7 @@ class OllamaClient:
 
     @property
     def model(self) -> str:
-        return self._model or getattr(settings, "OLLAMA_MODEL_NAME", "llama3.2-luyenladau:latest")
+        return self._model or getattr(settings, "OLLAMA_MODEL_NAME", "llama3.2:3b")
 
     @property
     def generate_url(self) -> str:
@@ -185,21 +185,25 @@ class OllamaClient:
         seniority_level: str = "junior",
         history_text: str = "",
         candidate_answer: str = "",
+        job_description: Optional[str] = None,
         context_docs: Optional[List[str]] = None
     ) -> str:
         ref_docs = "\n---\n".join(context_docs) if context_docs else ""
         doc_prompt = f"Tài liệu tham khảo chuyên môn:\n{ref_docs}\n\n" if ref_docs else ""
+        jd_prompt = f"Mô tả công việc & Công nghệ bắt buộc (JD):\n{job_description}\n\n" if job_description else ""
 
         prompt = (
             f"{persona_prompt}\n\n"
             f"Buổi phỏng vấn vị trí: {target_role} (Cấp độ kỳ vọng: {seniority_level.upper()})\n"
+            f"{jd_prompt}"
             f"{doc_prompt}"
             f"Nhật ký phỏng vấn trước đó:\n{history_text}\n\n"
             f"Câu trả lời mới nhất của ứng viên: \"{candidate_answer}\"\n\n"
             f"Nhiệm vụ:\n"
-            f"1. Trả lời ứng viên bằng lời thoại phỏng vấn tự nhiên (1 câu ngắn nhận lời / hỏi xoáy) và đưa ra câu hỏi tiếp theo chuẩn cho cấp độ {seniority_level.upper()}.\n"
-            f"2. Tuyệt đối KHÔNG phân tích ưu điểm/khuyết điểm, KHÔNG chấm điểm hay giải thích đáp án đúng/sai ở lượt thoại này (toàn bộ điểm mạnh/điểm yếu sẽ được tổng kết ở cuối buổi phỏng vấn).\n"
-            f"3. Giữ đúng phong thái Persona, xưng hô phù hợp, tuyệt đối không dùng placeholder.\n"
+            f"1. Hãy đóng vai người phỏng vấn. Đặt câu hỏi kỹ thuật tiếp theo phù hợp CHÍNH XÁC với vị trí {target_role} và các công nghệ trong JD. TUYỆT ĐỐI KHÔNG hỏi về công nghệ thuộc ngôn ngữ/hệ sinh thái khác không liên quan đến vị trí {target_role}.\n"
+            f"2. Nếu ứng viên yêu cầu 'đổi câu hỏi khác' hoặc chưa trả lời được, hãy lịch sự chuyển sang một chủ đề kỹ thuật khác thuộc phạm vi vị trí {target_role}.\n"
+            f"3. Tuyệt đối KHÔNG phân tích ưu/nhược điểm hay giải thích đáp án ở lượt thoại này.\n"
+            f"4. Giữ đúng phong thái Persona, xưng hô phù hợp, tuyệt đối không dùng placeholder.\n"
             f"Trả lời:"
         )
         res = self.generate(prompt, temperature=0.3, max_tokens=512)
@@ -227,6 +231,13 @@ class OllamaClient:
             f"Dưới đây là toàn bộ nhật ký trao đổi:\n{history_text}\n\n"
             f"Hãy đánh giá tổng quan toàn bộ buổi phỏng vấn dựa trên tiêu chuẩn năng lực của cấp độ {seniority_level.upper()} và xuất dưới dạng JSON Object duy nhất có các trường:\n"
             f"- overall_score: float từ 0 đến 100\n"
+            f"- technical_score: float từ 0 đến 100 (Kỹ Thuật Chuyên Sâu)\n"
+            f"- communication_score: float từ 0 đến 100 (Giao Tiếp & Diễn Đạt)\n"
+            f"- problem_solving_score: float từ 0 đến 100 (Giải Quyết Vấn Đề)\n"
+            f"- system_design_score: float từ 0 đến 100 (Thiết Kế Hệ Thống)\n"
+            f"- confidence_score: float từ 0 đến 100 (Tự Tin & Phản Xạ)\n"
+            f"- culture_fit_score: float từ 0 đến 100 (Văn Hóa & Thái Độ)\n"
+            f"- rubrics: danh sách 3 object gồm [{{\"name\": \"Tư Duy Kiến Trúc & System Design\", \"score\": score_out_of_20, \"max_score\": 20, \"status\": \"good|warning|error\", \"feedback\": \"nhận xét\"}}, ...]\n"
             f"- strengths: danh sách chuỗi các điểm mạnh\n"
             f"- weaknesses: danh sách chuỗi các điểm yếu\n"
             f"- recommendations: danh sách chuỗi các lời khuyên cải thiện\n"
@@ -234,18 +245,56 @@ class OllamaClient:
             f"Ví dụ JSON:\n"
             f"{{\n"
             f'  "overall_score": 82.5,\n'
+            f'  "technical_score": 84.0,\n'
+            f'  "communication_score": 78.0,\n'
+            f'  "problem_solving_score": 80.0,\n'
+            f'  "system_design_score": 85.0,\n'
+            f'  "confidence_score": 75.0,\n'
+            f'  "culture_fit_score": 88.0,\n'
+            f'  "rubrics": [\n'
+            f'    {{"name": "Tư Duy Kiến Trúc & System Design", "score": 17.0, "max_score": 20, "status": "good", "feedback": "Nhận xét chi tiết..."}},\n'
+            f'    {{"name": "Kiến Thức Kỹ Thuật Chuyên Sâu", "score": 16.5, "max_score": 20, "status": "good", "feedback": "Nhận xét..."}},\n'
+            f'    {{"name": "Khả Năng Diễn Đạt & Giao Tiếp", "score": 15.0, "max_score": 20, "status": "warning", "feedback": "Nhận xét..."}}\n'
+            f'  ],\n'
             f'  "strengths": ["Nắm chắc lý thuyết cốt lõi", "Diễn đạt rõ ràng"],\n'
             f'  "weaknesses": ["Thiếu kinh nghiệm xử lý corner cases"],\n'
             f'  "recommendations": ["Tìm hiểu thêm về Distributed Locking", "Thực hành tối ưu SQL"],\n'
             f'  "summary_comment": "Nhận xét tổng kết..."\n'
             f"}}\n"
         )
-        raw = self.generate(prompt, temperature=0.2, max_tokens=768, format_json=True)
+        raw = self.generate(prompt, temperature=0.2, max_tokens=1024, format_json=True)
         parsed = extract_json_payload(raw, expected_type=dict)
         if parsed and isinstance(parsed, dict):
             score = min(100.0, max(0.0, float(parsed.get("overall_score", 75.0))))
+            tech_s = float(parsed.get("technical_score", round(min(100.0, score * 1.02), 1)))
+            comm_s = float(parsed.get("communication_score", round(min(100.0, score * 0.95), 1)))
+            ps_s = float(parsed.get("problem_solving_score", round(min(100.0, score * 0.98), 1)))
+            sd_s = float(parsed.get("system_design_score", round(min(100.0, score * 1.05), 1)))
+            conf_s = float(parsed.get("confidence_score", round(min(100.0, score * 0.92), 1)))
+            cult_s = float(parsed.get("culture_fit_score", round(min(100.0, score * 1.0), 1)))
+
+            rubrics_raw = parsed.get("rubrics", [])
+            rubrics_clean = []
+            if isinstance(rubrics_raw, list) and len(rubrics_raw) > 0:
+                for r in rubrics_raw:
+                    if isinstance(r, dict) and "name" in r:
+                        rubrics_clean.append({
+                            "name": str(r.get("name")),
+                            "score": float(r.get("score", 15.0)),
+                            "max_score": float(r.get("max_score", 20.0)),
+                            "status": str(r.get("status", "good")),
+                            "feedback": str(r.get("feedback", ""))
+                        })
+
             return {
                 "overall_score": score,
+                "technical_score": tech_s,
+                "communication_score": comm_s,
+                "problem_solving_score": ps_s,
+                "system_design_score": sd_s,
+                "confidence_score": conf_s,
+                "culture_fit_score": cult_s,
+                "rubrics": rubrics_clean,
                 "strengths": [str(s) for s in parsed.get("strengths", []) if s],
                 "weaknesses": [str(w) for w in parsed.get("weaknesses", []) if w],
                 "recommendations": [str(r) for r in parsed.get("recommendations", []) if r],
@@ -253,7 +302,18 @@ class OllamaClient:
             }
 
         return {
-            "overall_score": 70.0,
+            "overall_score": 75.0,
+            "technical_score": 76.5,
+            "communication_score": 72.0,
+            "problem_solving_score": 74.0,
+            "system_design_score": 78.0,
+            "confidence_score": 70.0,
+            "culture_fit_score": 75.0,
+            "rubrics": [
+                {"name": "Tư Duy Kiến Trúc & System Design", "score": 15.6, "max_score": 20, "status": "good", "feedback": "Đáp ứng các yêu cầu kiến trúc cơ bản."},
+                {"name": "Kiến Thức Kỹ Thuật Chuyên Sâu", "score": 15.3, "max_score": 20, "status": "good", "feedback": "Hiểu các khái niệm nền tảng nhưng cần chi tiết hơn."},
+                {"name": "Khả Năng Diễn Đạt & Giao Tiếp", "score": 14.4, "max_score": 20, "status": "warning", "feedback": "Cần diễn đạt gãy gọn và mạch lạc hơn."}
+            ],
             "strengths": ["Ứng viên thể hiện thái độ tự tin và tích cực trong quá trình phỏng vấn."],
             "weaknesses": ["Cần làm sâu sắc hơn các giải pháp kỹ thuật và tình huống thực tế."],
             "recommendations": ["Rèn luyện cách cấu trúc câu trả lời theo phương pháp STAR."],

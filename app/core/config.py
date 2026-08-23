@@ -7,7 +7,7 @@ class Settings(BaseSettings):
 
     # Ollama & LLM
     OLLAMA_HOST: str = "http://localhost:11434"
-    OLLAMA_MODEL_NAME: str = "llama3.2-luyenladau:latest"
+    OLLAMA_MODEL_NAME: str = "llama3.2:3b"
     BASE_MODEL_NAME: str = "meta-llama/Llama-3.2-3B-Instruct"
     HF_TOKEN: str = ""
 
