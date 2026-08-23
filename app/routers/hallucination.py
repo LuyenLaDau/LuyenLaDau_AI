@@ -2,7 +2,7 @@ from fastapi import APIRouter, HTTPException
 from app.schemas import HallucinationRequest, HallucinationResponse
 from app.core.nli import nli_engine
 
-router = APIRouter(prefix="/api/v1/hallucination", tags=["Hallucination Control (NLI)"])
+router = APIRouter(prefix="/hallucination", tags=["Hallucination Control (NLI)"])
 
 @router.post("/check", response_model=HallucinationResponse)
 def check_hallucination(req: HallucinationRequest):

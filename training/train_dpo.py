@@ -5,13 +5,17 @@ Usage:
     python training/train_dpo.py --dataset_path path/to/dpo_data.json
 """
 
+import sys
+import os
 import argparse
 import torch
 from datasets import load_dataset
 from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig, TrainingArguments
 from peft import LoraConfig
 from trl import DPOTrainer
-from configs.config import Config
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+from app.core.config import settings as Config
 
 def train_dpo(dataset_path: str, output_dir: str = "models/dpo_adapter"):
     print(f"Loading Base Model for DPO: {Config.BASE_MODEL_NAME}")
@@ -22,12 +26,15 @@ def train_dpo(dataset_path: str, output_dir: str = "models/dpo_adapter"):
         bnb_4bit_compute_dtype=torch.float16,
     )
 
+    hf_token = Config.HF_TOKEN if Config.HF_TOKEN else os.getenv("HF_TOKEN")
+
     model = AutoModelForCausalLM.from_pretrained(
         Config.BASE_MODEL_NAME,
         quantization_config=bnb_config,
-        device_map="auto"
+        device_map="auto",
+        token=hf_token
     )
-    tokenizer = AutoTokenizer.from_pretrained(Config.BASE_MODEL_NAME)
+    tokenizer = AutoTokenizer.from_pretrained(Config.BASE_MODEL_NAME, token=hf_token)
     tokenizer.pad_token = tokenizer.eos_token
 
     peft_config = LoraConfig(

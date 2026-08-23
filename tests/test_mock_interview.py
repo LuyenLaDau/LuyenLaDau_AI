@@ -2,8 +2,26 @@ import pytest
 from fastapi.testclient import TestClient
 from app.main import app
 from app.schemas import PersonaEnum
+from app.core.ollama_client import extract_json_payload
 
 client = TestClient(app)
+
+def test_extract_json_payload_clean():
+    raw_markdown = """```json
+    {
+        "greeting": "Xin chào!",
+        "first_question": "Hãy giới thiệu bản thân?"
+    }
+    ```"""
+    res = extract_json_payload(raw_markdown, expected_type=dict)
+    assert res is not None
+    assert res["greeting"] == "Xin chào!"
+    assert res["first_question"] == "Hãy giới thiệu bản thân?"
+
+def test_extract_json_payload_array():
+    raw_text = 'Dưới đây là kết quả: ["Câu 1?", "Câu 2?"] hihi'
+    res = extract_json_payload(raw_text, expected_type=list)
+    assert res == ["Câu 1?", "Câu 2?"]
 
 def test_mock_interview_start_endpoint():
     payload = {
@@ -56,8 +74,10 @@ def test_mock_interview_finalize_endpoint():
     assert res["status"] == "success"
     data = res["data"]
     assert "overall_score" in data
+    assert 0.0 <= data["overall_score"] <= 100.0
     assert "overall_rating" in data
     assert isinstance(data["strengths"], list)
     assert isinstance(data["weaknesses"], list)
     assert isinstance(data["recommendations"], list)
     assert len(data["summary_comment"]) > 0
+

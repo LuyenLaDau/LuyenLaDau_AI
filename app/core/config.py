@@ -1,4 +1,3 @@
-import os
 from pydantic_settings import BaseSettings
 from typing import Dict, Tuple
 
@@ -8,8 +7,10 @@ class Settings(BaseSettings):
 
     # Ollama & LLM
     OLLAMA_HOST: str = "http://localhost:11434"
-    OLLAMA_MODEL_NAME: str = "llama3.2:3b"
+    OLLAMA_MODEL_NAME: str = "llama3.2-luyenladau:latest"
     BASE_MODEL_NAME: str = "meta-llama/Llama-3.2-3B-Instruct"
+    HF_TOKEN: str = ""
+
 
     # Vector DB / pgvector
     DATABASE_URL: str = "postgresql://postgres:password@localhost:5432/kltn_vector_db"
@@ -20,7 +21,8 @@ class Settings(BaseSettings):
     NLI_MODEL_NAME_VI: str = "itables/vi-mdeberta-v3-base-xnli"
 
     # Fine-Tuning LoRA Hyperparameters & Adapter Path
-    SFT_ADAPTER_PATH: str = "d:/KLTN/Code/sft_adapter"
+    SFT_ADAPTER_PATH: str = "d:/KLTN/Code/models/sft_adapter"
+    DPO_ADAPTER_PATH: str = "d:/KLTN/Code/models/dpo_adapter"
     MODEL_VERSION: str = "llama3.2-3b-sft-dpo-v1"
     LORA_R: int = 16
     LORA_ALPHA: int = 32

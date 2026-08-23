@@ -1,6 +1,12 @@
+import sys
 import os
 import argparse
-from configs.config import Config
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+from app.core.config import settings as Config
+
+
+
 
 def create_modelfile(adapter_path: str, model_name: str, base_model: str):
     """

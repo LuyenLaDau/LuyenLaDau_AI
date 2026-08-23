@@ -1,7 +1,7 @@
 from sentence_transformers import SentenceTransformer, util
 import torch
 import numpy as np
-from typing import List, Dict, Tuple, Any
+from typing import List, Dict, Any
 from configs.config import Config
 
 class EmbeddingEngine:
@@ -78,14 +78,5 @@ class EmbeddingEngine:
             "similarities": [round(s, 4) for s in sims],
             "rating": rating
         }
-
-    def retrieve_top_k(self, query: str, documents: List[str], top_k: int = 3) -> List[str]:
-        if not documents:
-            return []
-        query_emb = self.encode([query])
-        doc_embs = self.encode(documents)
-        sims = util.cos_sim(query_emb, doc_embs)[0]
-        top_indices = torch.topk(sims, k=min(top_k, len(documents))).indices.cpu().tolist()
-        return [documents[i] for i in top_indices]
 
 embedding_engine = EmbeddingEngine()

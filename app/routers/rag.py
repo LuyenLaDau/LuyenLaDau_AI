@@ -3,9 +3,9 @@ from app.schemas import RAGQueryRequest, RAGQueryResponse
 from app.core.embeddings import embedding_engine
 from app.core.ollama_client import ollama_client
 from app.core.vector_store import vector_store
-from app.core.personas import get_persona_prompt, PersonaType
+from app.core.personas import get_persona_prompt
 
-router = APIRouter(prefix="/api/v1/rag", tags=["RAG (Retrieval-Augmented Generation)"])
+router = APIRouter(prefix="/rag", tags=["RAG (Retrieval-Augmented Generation)"])
 
 @router.post("/query", response_model=RAGQueryResponse)
 def rag_query(req: RAGQueryRequest):

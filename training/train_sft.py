@@ -4,6 +4,7 @@ Usage:
     python training/train_sft.py --dataset_path path/to/dataset.json
 """
 
+import sys
 import os
 import argparse
 import torch
@@ -14,9 +15,11 @@ from transformers import (
     BitsAndBytesConfig,
     TrainingArguments
 )
-from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
+from peft import LoraConfig, prepare_model_for_kbit_training
 from trl import SFTTrainer
-from configs.config import Config
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+from app.core.config import settings as Config
 
 def train_sft(dataset_path: str, output_dir: str = "./models/sft_llama3_2"):
     print(f"Loading Base Model: {Config.BASE_MODEL_NAME}")
@@ -29,13 +32,16 @@ def train_sft(dataset_path: str, output_dir: str = "./models/sft_llama3_2"):
         bnb_4bit_use_double_quant=True,
     )
 
+    hf_token = Config.HF_TOKEN if Config.HF_TOKEN else os.getenv("HF_TOKEN")
+
     # Load Base Model
     model = AutoModelForCausalLM.from_pretrained(
         Config.BASE_MODEL_NAME,
         quantization_config=bnb_config,
-        device_map="auto"
+        device_map="auto",
+        token=hf_token
     )
-    tokenizer = AutoTokenizer.from_pretrained(Config.BASE_MODEL_NAME)
+    tokenizer = AutoTokenizer.from_pretrained(Config.BASE_MODEL_NAME, token=hf_token)
     tokenizer.pad_token = tokenizer.eos_token
 
     model = prepare_model_for_kbit_training(model)

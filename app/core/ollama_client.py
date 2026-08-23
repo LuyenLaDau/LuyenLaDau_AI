@@ -1,16 +1,64 @@
 import json
 import httpx
+import re
 from typing import List, Optional
-from configs.config import Config
+from app.core.config import settings
+
+def extract_json_payload(raw_text: str, expected_type: type = dict):
+    """
+    Sanitizes LLM outputs by removing Markdown code fences (```json ... ```)
+    and parsing valid JSON objects or arrays.
+    """
+    if not raw_text or not raw_text.strip():
+        return None
+    
+    clean_text = raw_text.strip()
+    # Remove markdown code blocks if present
+    if "```" in clean_text:
+        pattern = r"```(?:json)?\s*([\s\S]*?)\s*```"
+        match = re.search(pattern, clean_text, re.IGNORECASE)
+        if match:
+            clean_text = match.group(1).strip()
+
+    start_char = "{" if expected_type is dict else "["
+    end_char = "}" if expected_type is dict else "]"
+
+    start_idx = clean_text.find(start_char)
+    end_idx = clean_text.rfind(end_char)
+
+    if start_idx != -1 and end_idx > start_idx:
+        json_str = clean_text[start_idx:end_idx + 1]
+        try:
+            return json.loads(json_str)
+        except Exception as e:
+            print(f"[JSON Extraction Warning] Failed to parse extracted substring: {e}")
+
+    # Direct parse attempt
+    try:
+        return json.loads(clean_text)
+    except Exception:
+        return None
+
 
 class OllamaClient:
     """
-    Client wrapper for interacting with local Ollama Llama 3.2 3B instance.
+    Client wrapper for interacting with local Ollama instance (Llama 3.2 3B).
     """
-    def __init__(self, host: str = Config.OLLAMA_HOST, model: str = Config.OLLAMA_MODEL_NAME):
-        self.host = host
-        self.model = model
-        self.generate_url = f"{self.host}/api/generate"
+    def __init__(self, host: Optional[str] = None, model: Optional[str] = None):
+        self._host = host
+        self._model = model
+
+    @property
+    def host(self) -> str:
+        return self._host or getattr(settings, "OLLAMA_HOST", "http://localhost:11434")
+
+    @property
+    def model(self) -> str:
+        return self._model or getattr(settings, "OLLAMA_MODEL_NAME", "llama3.2-luyenladau:latest")
+
+    @property
+    def generate_url(self) -> str:
+        return f"{self.host}/api/generate"
 
     def generate(self, prompt: str, temperature: float = 0.0, max_tokens: int = 512, format_json: bool = False) -> str:
         payload = {
@@ -30,9 +78,10 @@ class OllamaClient:
             if response.status_code == 200:
                 return response.json().get("response", "").strip()
             else:
-                raise Exception(f"Ollama returned status code {response.status_code}: {response.text}")
+                print(f"[OllamaClient Error] HTTP status {response.status_code}: {response.text}")
+                return ""
         except Exception as e:
-            print(f"[OllamaClient Error] {e}")
+            print(f"[OllamaClient Exception] {e}")
             return ""
 
     def generate_hypothetical_questions(self, candidate_answer: str) -> List[str]:
@@ -43,27 +92,11 @@ class OllamaClient:
             f"JSON Output (chỉ xuất JSON array [\"Câu hỏi 1\", \"Câu hỏi 2\", \"Câu hỏi 3\"]):"
         )
         raw_output = self.generate(prompt, temperature=0.0, format_json=True)
-        try:
-            start_idx = raw_output.find("[")
-            end_idx = raw_output.rfind("]") + 1
-            if start_idx != -1 and end_idx > start_idx:
-                questions = json.loads(raw_output[start_idx:end_idx])
-                return [str(q).strip() for q in questions[:3]]
-        except Exception as e:
-            print(f"[Parsing Error] Could not parse hypothetical questions: {e}")
+        parsed = extract_json_payload(raw_output, expected_type=list)
+        if parsed and isinstance(parsed, list):
+            return [str(q).strip() for q in parsed[:3] if q]
 
-        # Fallback
         return [candidate_answer]
-
-    def rag_generate(self, question: str, contexts: List[str]) -> str:
-        context_str = "\n---\n".join(contexts)
-        prompt = (
-            f"Bạn là trợ lý AI chuyên nghiệp. Hãy trả lời câu hỏi dựa trên các tài liệu tham khảo dưới đây.\n\n"
-            f"Tài liệu tham khảo:\n{context_str}\n\n"
-            f"Câu hỏi: {question}\n\n"
-            f"Câu trả lời:"
-        )
-        return self.generate(prompt, temperature=0.2)
 
     def evaluate_candidate_llm_judge(
         self,
@@ -91,22 +124,16 @@ class OllamaClient:
             f"}}\n"
         )
         raw_output = self.generate(prompt, temperature=0.1, max_tokens=768, format_json=True)
-        try:
-            start_idx = raw_output.find("{")
-            end_idx = raw_output.rfind("}") + 1
-            if start_idx != -1 and end_idx > start_idx:
-                json_str = raw_output[start_idx:end_idx]
-                parsed = json.loads(json_str)
-                return {
-                    "reasoning_score": float(parsed.get("reasoning_score", 70.0)),
-                    "strengths": list(parsed.get("strengths", [])),
-                    "improvements": list(parsed.get("improvements", [])),
-                    "persona_comment": str(parsed.get("persona_comment", "Câu trả lời khá ổn nhưng cần trau dồi thêm."))
-                }
-        except Exception as e:
-            print(f"[LLM Judge Parsing Error] {e}")
+        parsed = extract_json_payload(raw_output, expected_type=dict)
+        if parsed and isinstance(parsed, dict):
+            return {
+                "reasoning_score": min(100.0, max(0.0, float(parsed.get("reasoning_score", 70.0)))),
+                "strengths": [str(s) for s in parsed.get("strengths", []) if s],
+                "improvements": [str(i) for i in parsed.get("improvements", []) if i],
+                "persona_comment": str(parsed.get("persona_comment", "Câu trả lời khá ổn nhưng cần trau dồi thêm."))
+            }
 
-        # Fallback if parsing fails
+        # Fallback if parsing fails or Ollama is offline
         return {
             "reasoning_score": 70.0,
             "strengths": ["Ứng viên đã nỗ lực trả lời câu hỏi."],
@@ -139,21 +166,16 @@ class OllamaClient:
             f"}}\n"
         )
         raw = self.generate(prompt, temperature=0.3, max_tokens=512, format_json=True)
-        try:
-            start_idx = raw.find("{")
-            end_idx = raw.rfind("}") + 1
-            if start_idx != -1 and end_idx > start_idx:
-                parsed = json.loads(raw[start_idx:end_idx])
-                return {
-                    "greeting": str(parsed.get("greeting", "Chào bạn, hoan nghênh bạn đến với buổi phỏng vấn.")),
-                    "first_question": str(parsed.get("first_question", f"Hãy giới thiệu bản thân và kinh nghiệm liên quan đến vị trí {target_role} cấp độ {seniority_level.upper()}."))
-                }
-        except Exception as e:
-            print(f"[Interview Start Parsing Error] {e}")
+        parsed = extract_json_payload(raw, expected_type=dict)
+        if parsed and isinstance(parsed, dict) and "greeting" in parsed and "first_question" in parsed:
+            return {
+                "greeting": str(parsed["greeting"]).strip(),
+                "first_question": str(parsed["first_question"]).strip()
+            }
 
         return {
-            "greeting": "Chào bạn, hoan nghênh bạn tham gia buổi phỏng vấn hôm nay.",
-            "first_question": f"Hãy giới thiệu bản thân và lý do bạn muốn ứng tuyển vị trí {target_role} ({seniority_level.upper()})."
+            "greeting": f"Chào bạn, tôi rất vui được phụ trách buổi phỏng vấn vị trí {target_role} ({seniority_level.upper()}) của bạn hôm nay.",
+            "first_question": f"Để bắt đầu, bạn hãy giới thiệu bản thân và tóm tắt những kinh nghiệm nổi bật nhất liên quan đến vị trí {target_role}?"
         }
 
     def generate_interview_turn(
@@ -175,17 +197,22 @@ class OllamaClient:
             f"Nhật ký phỏng vấn trước đó:\n{history_text}\n\n"
             f"Câu trả lời mới nhất của ứng viên: \"{candidate_answer}\"\n\n"
             f"Nhiệm vụ:\n"
-            f"1. Đánh giá câu trả lời mới nhất của ứng viên dựa trên kỳ vọng cấp độ {seniority_level.upper()}.\n"
-            f"2. Nhận xét ngắn gọn, chỉ rõ điểm trúng hoặc thiếu sót kỹ thuật.\n"
-            f"3. Đặt câu hỏi phỏng vấn tiếp theo chuẩn chuẩn mực cho cấp độ {seniority_level.upper()} (dựa trên Tài liệu tham khảo nếu có).\n"
-            f"Phong thái: Đóng đúng vai Persona, xưng hô phù hợp, tuyệt đối không dùng placeholder.\n"
+            f"1. Trả lời ứng viên bằng lời thoại phỏng vấn tự nhiên (1 câu ngắn nhận lời / hỏi xoáy) và đưa ra câu hỏi tiếp theo chuẩn cho cấp độ {seniority_level.upper()}.\n"
+            f"2. Tuyệt đối KHÔNG phân tích ưu điểm/khuyết điểm, KHÔNG chấm điểm hay giải thích đáp án đúng/sai ở lượt thoại này (toàn bộ điểm mạnh/điểm yếu sẽ được tổng kết ở cuối buổi phỏng vấn).\n"
+            f"3. Giữ đúng phong thái Persona, xưng hô phù hợp, tuyệt đối không dùng placeholder.\n"
             f"Trả lời:"
         )
         res = self.generate(prompt, temperature=0.3, max_tokens=512)
         if res and res.strip():
-            return res.strip()
+            clean_res = res.strip()
+            # If output is accidentally a JSON string, try parsing message or greeting
+            if clean_res.startswith("{") and clean_res.endswith("}"):
+                parsed = extract_json_payload(clean_res, expected_type=dict)
+                if parsed:
+                    clean_res = parsed.get("reply") or parsed.get("question") or parsed.get("interviewer_reply") or clean_res
+            return str(clean_res)
         
-        return f"Cảm ơn câu trả lời của bạn. Bạn có thể giải thích chi tiết hơn hoặc đưa ra ví dụ thực tế liên quan đến vị trí {target_role} ({seniority_level.upper()}) không?"
+        return f"Cảm ơn câu trả lời của bạn. Bạn có thể chia sẻ chi tiết hơn hoặc đưa ra ví dụ thực tế liên quan đến thử thách bạn vừa nêu đối với vị trí {target_role} ({seniority_level.upper()}) không?"
 
     def generate_interview_finalize(
         self,
@@ -214,29 +241,26 @@ class OllamaClient:
             f"}}\n"
         )
         raw = self.generate(prompt, temperature=0.2, max_tokens=768, format_json=True)
-        try:
-            start_idx = raw.find("{")
-            end_idx = raw.rfind("}") + 1
-            if start_idx != -1 and end_idx > start_idx:
-                parsed = json.loads(raw[start_idx:end_idx])
-                return {
-                    "overall_score": float(parsed.get("overall_score", 75.0)),
-                    "strengths": list(parsed.get("strengths", [])),
-                    "weaknesses": list(parsed.get("weaknesses", [])),
-                    "recommendations": list(parsed.get("recommendations", [])),
-                    "summary_comment": str(parsed.get("summary_comment", "Buổi phỏng vấn hoàn thành ở mức tạm ổn."))
-                }
-        except Exception as e:
-            print(f"[Interview Finalize Parsing Error] {e}")
+        parsed = extract_json_payload(raw, expected_type=dict)
+        if parsed and isinstance(parsed, dict):
+            score = min(100.0, max(0.0, float(parsed.get("overall_score", 75.0))))
+            return {
+                "overall_score": score,
+                "strengths": [str(s) for s in parsed.get("strengths", []) if s],
+                "weaknesses": [str(w) for w in parsed.get("weaknesses", []) if w],
+                "recommendations": [str(r) for r in parsed.get("recommendations", []) if r],
+                "summary_comment": str(parsed.get("summary_comment", "Buổi phỏng vấn hoàn thành ở mức tạm ổn."))
+            }
 
         return {
             "overall_score": 70.0,
-            "strengths": ["Ứng viên thể hiện thái độ tốt trong suốt buổi phỏng vấn."],
-            "weaknesses": ["Cần bổ sung kiến thức thực chiến và cấu trúc câu trả lời mạch lạc hơn."],
-            "recommendations": ["Ôn tập lại kiến thức chuyên môn cốt lõi."],
-            "summary_comment": "Buổi phỏng vấn hoàn thành. Hãy rèn luyện thêm để đạt kết quả cao hơn."
+            "strengths": ["Ứng viên thể hiện thái độ tự tin và tích cực trong quá trình phỏng vấn."],
+            "weaknesses": ["Cần làm sâu sắc hơn các giải pháp kỹ thuật và tình huống thực tế."],
+            "recommendations": ["Rèn luyện cách cấu trúc câu trả lời theo phương pháp STAR."],
+            "summary_comment": "Buổi phỏng vấn đã hoàn thành. Hãy tiếp tục ôn luyện để nâng cao phản xạ và độ chính xác chuyên môn."
         }
 
 ollama_client = OllamaClient()
+
 
 
