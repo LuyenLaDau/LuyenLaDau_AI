@@ -34,39 +34,39 @@ class Settings(BaseSettings):
     WEIGHT_CONCEPT_COVERAGE: float = 0.25
     WEIGHT_ANSWER_RELEVANCE: float = 0.15
 
-    # Overall Composite Score Rating Matrix (0 - 100)
-    COMPREHENSIVE_RATING: Dict[Tuple[float, float], str] = {
-        (90.0, 100.0): "Xuất sắc",
-        (75.0, 89.999): "Tốt / Khá",
-        (60.0, 74.999): "Đạt / Tạm ổn",
-        (45.0, 59.999): "Cần cải thiện",
-        (0.0, 44.999): "Không đạt / Lạc đề"
-    }
+    # Overall Composite Score Rating Matrix (0 - 100) - Floor-based format
+    COMPREHENSIVE_RATING: list[tuple[float, str]] = [
+        (90.0, "Xuất sắc"),
+        (75.0, "Tốt / Khá"),
+        (60.0, "Đạt / Tạm ổn"),
+        (45.0, "Cần cải thiện"),
+        (0.0,  "Không đạt / Lạc đề")
+    ]
 
-    # Grading Scales - Scenario A (F1-Score)
-    SCENARIO_A_RATING: Dict[Tuple[float, float], str] = {
-        (0.90, 1.00): "Xuất sắc",
-        (0.80, 0.8999): "Tốt",
-        (0.65, 0.7999): "Tạm ổn",
-        (0.50, 0.6499): "Yếu/Kém",
-        (0.00, 0.4999): "Rất kém/Lạc đề"
-    }
+    # Grading Scales - Scenario A (F1-Score) - Floor-based format
+    SCENARIO_A_RATING: list[tuple[float, str]] = [
+        (0.90, "Xuất sắc"),
+        (0.80, "Tốt"),
+        (0.65, "Tạm ổn"),
+        (0.50, "Yếu/Kém"),
+        (0.00, "Rất kém/Lạc đề")
+    ]
 
-    # Grading Scales - Scenario B (Answer Relevance)
-    SCENARIO_B_RATING: Dict[Tuple[float, float], str] = {
-        (0.85, 1.00): "Xuất sắc/Trúng đích",
-        (0.70, 0.8499): "Tốt/Khá",
-        (0.50, 0.6999): "Tạm ổn",
-        (0.30, 0.4999): "Lệch đề nghiêm trọng",
-        (0.00, 0.2999): "Ảo tưởng/Viết bậy"
-    }
+    # Grading Scales - Scenario B (Answer Relevance) - Floor-based format
+    SCENARIO_B_RATING: list[tuple[float, str]] = [
+        (0.85, "Xuất sắc/Trúng đích"),
+        (0.70, "Tốt/Khá"),
+        (0.50, "Tạm ổn"),
+        (0.30, "Lệch đề nghiêm trọng"),
+        (0.00, "Ảo tưởng/Viết bậy")
+    ]
 
-    # Hallucination Thresholds (NLI Risk)
-    HALLUCINATION_LEVEL: Dict[Tuple[float, float], str] = {
-        (0.00, 0.10): "Rất đáng tin cậy",
-        (0.10, 0.60): "Cần lưu ý",
-        (0.60, 1.00): "Bị ảo tưởng nặng"
-    }
+    # Hallucination Thresholds (NLI Risk) - Floor-based format
+    HALLUCINATION_LEVEL: list[tuple[float, str]] = [
+        (0.60, "Bị ảo tưởng nặng"),
+        (0.10, "Cần lưu ý"),
+        (0.00, "Rất đáng tin cậy")
+    ]
 
     class Config:
         env_file = ".env"

@@ -2,7 +2,8 @@ from sentence_transformers import SentenceTransformer, util
 import torch
 import numpy as np
 from typing import List, Dict, Any
-from configs.config import Config
+from app.core.config import Config
+from app.core.rating import resolve_rating_floor_based
 
 class EmbeddingEngine:
     """
@@ -47,11 +48,8 @@ class EmbeddingEngine:
         else:
             f1_score = 0.0
 
-        rating = "Rất kém/Lạc đề"
-        for (low, high), label in Config.SCENARIO_A_RATING.items():
-            if low <= f1_score <= high:
-                rating = label
-                break
+        # Convert f1_score (0-1) to rating using floor-based table
+        rating = resolve_rating_floor_based(f1_score, Config.SCENARIO_A_RATING)
 
         return {
             "recall_coverage": round(recall, 4),
@@ -67,11 +65,8 @@ class EmbeddingEngine:
         sims = util.cos_sim(orig_emb, hypo_embs)[0].cpu().tolist()
         ar_score = max(0.0, min(1.0, float(np.mean(sims))))
 
-        rating = "Ảo tưởng/Viết bậy"
-        for (low, high), label in Config.SCENARIO_B_RATING.items():
-            if low <= ar_score <= high:
-                rating = label
-                break
+        # Convert ar_score (0-1) to rating using floor-based table
+        rating = resolve_rating_floor_based(ar_score, Config.SCENARIO_B_RATING)
 
         return {
             "answer_relevance_score": round(ar_score, 4),

@@ -1,7 +1,8 @@
 from transformers import AutoTokenizer, AutoModelForSequenceClassification
 import torch
 from typing import Dict, Any
-from configs.config import Config
+from app.core.config import Config
+from app.core.rating import resolve_rating_floor_based
 
 class NLIEngine:
     """
@@ -29,11 +30,9 @@ class NLIEngine:
 
         hallucination_score = max(0.0, min(1.0, contradiction + 0.5 * neutral))
 
-        risk_level = "Bị ảo tưởng nặng"
-        for (low, high), label in Config.HALLUCINATION_LEVEL.items():
-            if low <= hallucination_score <= high:
-                risk_level = label
-                break
+        # Convert hallucination_score (0-1) to rating using floor-based table
+        # Note: HALLUCINATION_LEVEL is sorted high to low, so we reverse it for resolve_rating_floor_based
+        risk_level = resolve_rating_floor_based(hallucination_score, list(reversed(Config.HALLUCINATION_LEVEL)))
 
         return {
             "entailment": entailment,

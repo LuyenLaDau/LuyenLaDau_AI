@@ -1,21 +1,31 @@
 from pydantic import BaseModel, Field
-from typing import Optional, List
+from typing import Optional, List, Union
 from enum import Enum
 
 class PersonaEnum(str, Enum):
     STRICT_TECH_LEAD = "strict_tech_lead"
     FRIENDLY_HR = "friendly_hr"
+    BEHAVIORAL_HR = "behavioral_hr"          # canonical; FRIENDLY_HR is an alias
     SENIOR_ENGINEER = "senior_engineer"
+    SYSTEM_DESIGN_ENGINEER = "system_design_engineer"  # alias maps to SENIOR_ENGINEER prompt
     PRODUCT_MANAGER = "product_manager"
 
     @classmethod
     def _missing_(cls, value: object):
         if isinstance(value, str):
             val_lower = value.lower()
+            # Normalize aliases
+            if val_lower in ["behavioral_hr", "friendly_hr", "hr", "behavioral"]:
+                return cls.BEHAVIORAL_HR
+            if val_lower in ["system_design_engineer", "senior_engineer", "senior"]:
+                return cls.SYSTEM_DESIGN_ENGINEER
+            if val_lower in ["tech_lead", "technical"]:
+                return cls.STRICT_TECH_LEAD
             for member in cls:
                 if member.value == val_lower or member.name == value.upper():
                     return member
         return None
+
 
 
 # --- Evaluate Schemas ---
@@ -32,7 +42,7 @@ class ScenarioAResponse(BaseModel):
 class ScenarioBRequest(BaseModel):
     original_question: str = Field(..., description="Câu hỏi gốc ban đầu")
     candidate_answer: str = Field(..., description="Câu trả lời của ứng viên")
-    persona: Optional[PersonaEnum] = Field(default=PersonaEnum.STRICT_TECH_LEAD, description="Persona đánh giá")
+    persona: Optional[Union[PersonaEnum, str]] = Field(default=PersonaEnum.STRICT_TECH_LEAD, description="Persona đánh giá")
 
 class ScenarioBResponse(BaseModel):
     answer_relevance_score: float
@@ -43,7 +53,7 @@ class ScenarioBResponse(BaseModel):
 # --- RAG Schemas ---
 class RAGQueryRequest(BaseModel):
     question: str = Field(..., description="Câu hỏi của người dùng hoặc ứng viên")
-    persona: Optional[PersonaEnum] = Field(default=PersonaEnum.STRICT_TECH_LEAD, description="Persona AI đóng vai")
+    persona: Optional[Union[PersonaEnum, str]] = Field(default=PersonaEnum.STRICT_TECH_LEAD, description="Persona AI đóng vai")
     context_documents: Optional[List[str]] = Field(default=None, description="Danh sách văn bản/tài liệu truyền vào (tùy chọn)")
     top_k: int = Field(default=3, description="Số lượng tài liệu truy vấn pgvector tối đa")
 
@@ -69,7 +79,7 @@ class ComprehensiveEvalRequest(BaseModel):
     original_question: str = Field(..., description="Câu hỏi phỏng vấn gốc")
     candidate_answer: str = Field(..., description="Câu trả lời của ứng viên")
     reference_answer: Optional[str] = Field(default=None, description="Đáp án chuẩn của chuyên gia (tùy chọn)")
-    persona: Optional[PersonaEnum] = Field(default=PersonaEnum.STRICT_TECH_LEAD, description="Persona đóng vai phỏng vấn")
+    persona: Optional[Union[PersonaEnum, str]] = Field(default=PersonaEnum.STRICT_TECH_LEAD, description="Persona đóng vai phỏng vấn")
 
 class SubScores(BaseModel):
     llm_reasoning_score: float = Field(..., description="Điểm đánh giá định tính của LLM (0-100)")
@@ -102,7 +112,6 @@ class ComprehensiveEvalResponse(BaseModel):
     data: ComprehensiveEvalData
 
 class SeniorityLevelEnum(str, Enum):
-    INTERN = "intern"
     FRESHER = "fresher"
     JUNIOR = "junior"
     MID = "mid"
@@ -111,8 +120,16 @@ class SeniorityLevelEnum(str, Enum):
 
     @classmethod
     def _missing_(cls, value: object):
+        """Java BE sends lowercase (e.g. 'fresher') via AiContractMapper. This handles
+        any legacy or direct uppercase input (e.g. 'FRESHER') gracefully."""
         if isinstance(value, str):
             val_lower = value.lower()
+            if val_lower in ["intern", "fresher"]:
+                return cls.FRESHER
+            if val_lower in ["mid", "middle", "mid-level", "mid_level"]:
+                return cls.MID
+            if val_lower in ["tech_lead", "tech lead", "lead", "architect"]:
+                return cls.LEAD
             for member in cls:
                 if member.value == val_lower or member.name == value.upper():
                     return member
@@ -123,12 +140,18 @@ class TurnMessage(BaseModel):
     sender: str = Field(..., description="Người gửi: 'user' hoặc 'persona'")
     content: str = Field(..., description="Nội dung lời thoại/câu hỏi/câu trả lời")
 
+# --- CV Parsing Schemas ---
+class CvParseResponse(BaseModel):
+    status: str = Field(default="success", description="'success' hoặc 'error'")
+    markdown_text: Optional[str] = Field(default=None, description="Nội dung CV đã chuyển sang Markdown")
+    message: Optional[str] = Field(default=None, description="Thông báo lỗi (nếu có)")
+
 class InterviewStartRequest(BaseModel):
-    persona: Optional[PersonaEnum] = Field(default=PersonaEnum.STRICT_TECH_LEAD, description="Persona AI phỏng vấn")
+    persona: Optional[Union[PersonaEnum, str]] = Field(default=PersonaEnum.STRICT_TECH_LEAD, description="Persona AI phỏng vấn")
     target_role: Optional[str] = Field(default="Backend Software Engineer", description="Vị trí ứng tuyển")
-    seniority_level: Optional[SeniorityLevelEnum] = Field(default=SeniorityLevelEnum.JUNIOR, description="Trình độ/Cấp độ kinh nghiệm")
-    job_description: Optional[str] = Field(default=None, description="Mô tả công việc (JD)")
-    cv_summary: Optional[str] = Field(default=None, description="Tóm tắt CV ứng viên")
+    seniority_level: Optional[SeniorityLevelEnum] = Field(default=SeniorityLevelEnum.FRESHER, description="Trình độ/Cấp độ kinh nghiệm")
+    job_description: Optional[str] = Field(default=None, description="Mô tả công việc (JD) + Ghi chú bổ sung")
+    cv_summary: Optional[str] = Field(default=None, description="Nội dung CV ứng viên (Markdown format)")
 
 class InterviewStartResponse(BaseModel):
     status: str = Field(default="success")
@@ -139,9 +162,9 @@ class InterviewStartResponse(BaseModel):
     first_question: str = Field(..., description="Câu hỏi mở đầu phỏng vấn")
 
 class InterviewTurnRequest(BaseModel):
-    persona: Optional[PersonaEnum] = Field(default=PersonaEnum.STRICT_TECH_LEAD, description="Persona AI phỏng vấn")
+    persona: Optional[Union[PersonaEnum, str]] = Field(default=PersonaEnum.STRICT_TECH_LEAD, description="Persona AI phỏng vấn")
     target_role: Optional[str] = Field(default="Backend Software Engineer", description="Vị trí ứng tuyển")
-    seniority_level: Optional[SeniorityLevelEnum] = Field(default=SeniorityLevelEnum.JUNIOR, description="Trình độ/Cấp độ kinh nghiệm")
+    seniority_level: Optional[SeniorityLevelEnum] = Field(default=SeniorityLevelEnum.FRESHER, description="Trình độ/Cấp độ kinh nghiệm")
     history: List[TurnMessage] = Field(default_factory=list, description="Lịch sử các lượt trao đổi trước đó")
     candidate_answer: str = Field(..., description="Câu trả lời mới nhất của ứng viên")
     job_description: Optional[str] = Field(default=None, description="Mô tả công việc (JD) hoặc ngữ cảnh")
@@ -154,10 +177,11 @@ class InterviewTurnResponse(BaseModel):
     is_followup: bool = Field(default=True, description="True nếu AI đặt câu hỏi đào sâu, False nếu chuyển chủ đề")
 
 class InterviewFinalizeRequest(BaseModel):
-    persona: Optional[PersonaEnum] = Field(default=PersonaEnum.STRICT_TECH_LEAD, description="Persona AI phỏng vấn")
+    persona: Optional[Union[PersonaEnum, str]] = Field(default=PersonaEnum.STRICT_TECH_LEAD, description="Persona AI phỏng vấn")
     target_role: Optional[str] = Field(default="Backend Software Engineer", description="Vị trí ứng tuyển")
-    seniority_level: Optional[SeniorityLevelEnum] = Field(default=SeniorityLevelEnum.JUNIOR, description="Trình độ/Cấp độ kinh nghiệm")
+    seniority_level: Optional[SeniorityLevelEnum] = Field(default=SeniorityLevelEnum.FRESHER, description="Trình độ/Cấp độ kinh nghiệm")
     history: List[TurnMessage] = Field(..., description="Toàn bộ nhật ký cuộc phỏng vấn")
+
 
 class RubricItemSchema(BaseModel):
     name: str

@@ -1,10 +1,19 @@
 from typing import Dict, Any, List
-from configs.config import Config
+from app.core.config import Config
+from app.core.constants import (
+    TOXIC_KEYWORDS,
+    PENALTY_TOXIC,
+    PENALTY_SHORT_ANSWER,
+    MIN_ANSWER_WORDS,
+    MIN_REFERENCE_ANSWER_LENGTH
+)
 from app.core.ollama_client import ollama_client
 from app.core.embeddings import embedding_engine
 from app.core.nli import nli_engine
 from app.core.personas import get_persona_prompt
+from app.core.rating import resolve_rating
 from app.schemas import ComprehensiveEvalRequest
+import re
 
 class CompositeEvaluator:
     """
@@ -24,18 +33,25 @@ class CompositeEvaluator:
         penalty_deductions = 0.0
         penalty_reasons: List[str] = []
 
-        TOXIC_KEYWORDS = ["đéo", "đm", "dcm", "bố mày", "tự tìm hiểu đi", "fuck", "bitch", "vl", "vcl"]
-        is_toxic = any(kw in candidate_text.lower() for kw in TOXIC_KEYWORDS)
+        # Compile regex patterns for word-boundary matching (case-insensitive)
+        toxic_patterns = [re.compile(rf'\b{re.escape(kw)}\b', re.IGNORECASE) for kw in TOXIC_KEYWORDS]
+        is_toxic = any(pattern.search(candidate_text) for pattern in toxic_patterns)
         if is_toxic:
-            penalty_deductions += 50.0
+            penalty_deductions += PENALTY_TOXIC
             penalty_reasons.append("Phát hiện ngôn từ thô tục / từ chối phỏng vấn nghiêm trọng.")
 
-        if word_count < 15:
-            penalty_deductions += 20.0
+        if word_count < MIN_ANSWER_WORDS:
+            penalty_deductions += PENALTY_SHORT_ANSWER
             penalty_reasons.append("Câu trả lời quá ngắn (< 15 từ), thiếu độ sâu lập luận.")
 
         # 2. LLM Judge Evaluation
-        persona_prompt = get_persona_prompt(req.persona.value if hasattr(req.persona, "value") else str(req.persona))
+        from app.core.utils import resolve_request_context
+        context = resolve_request_context(
+            persona=req.persona,
+            target_role=getattr(req, 'target_role', None),
+            seniority_level=getattr(req, 'seniority_level', None)
+        )
+        persona_prompt = context.persona_prompt
         llm_res = ollama_client.evaluate_candidate_llm_judge(
             question=req.original_question,
             candidate_answer=candidate_text,
@@ -73,9 +89,9 @@ class CompositeEvaluator:
         nli_trustability = max(0.0, min(100.0, round((1.0 - contradiction_prob) * 100.0, 2)))
 
         # Calculate NLI Gating Multiplier
-        if contradiction_prob <= 0.20:
+        if contradiction_prob <= NLI_CONTRADICTION_LOW_THRESHOLD:
             nli_multiplier = 1.0
-        elif 0.20 < contradiction_prob <= 0.50:
+        elif NLI_CONTRADICTION_LOW_THRESHOLD < contradiction_prob <= NLI_CONTRADICTION_HIGH_THRESHOLD:
             nli_multiplier = 0.85
         else:
             nli_multiplier = 0.50
@@ -91,11 +107,7 @@ class CompositeEvaluator:
         final_score = max(0.0, min(100.0, round((base_score * nli_multiplier) - penalty_deductions, 2)))
 
         # Map to Grade Rating
-        overall_rating = "Không đạt / Lạc đề"
-        for (low, high), label in Config.COMPREHENSIVE_RATING.items():
-            if low <= final_score <= high:
-                overall_rating = label
-                break
+        overall_rating = resolve_rating(final_score, Config.COMPREHENSIVE_RATING)
 
         return {
             "status": "success",
@@ -116,7 +128,7 @@ class CompositeEvaluator:
                     "penalty_reasons": penalty_reasons
                 },
                 "qualitative_feedback": {
-                    "persona_used": req.persona.value if hasattr(req.persona, "value") else str(req.persona),
+                    "persona_used": context.persona_val,
                     "strengths": strengths,
                     "improvements": improvements,
                     "persona_comment": persona_comment

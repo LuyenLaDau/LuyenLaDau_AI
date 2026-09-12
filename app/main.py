@@ -2,11 +2,13 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.routers import evaluate, rag, hallucination, interview
 
+# FastAPI Microservice Entrypoint for AI Answer Evaluation & Mock Interview Flow
 app = FastAPI(
     title="AI Candidate Answer Evaluation & Hallucination Control API",
     description="Microservice AI cho Khóa Luận Tốt Nghiệp: Llama 3.2 3B, RAG, BERT Score, Answer Relevance, NLI DeBERTa.",
-    version="2.0.0"
+    version="2.0.1"
 )
+
 
 # CORS middleware for Java Backend / React Frontend cross-origin calls
 app.add_middleware(
