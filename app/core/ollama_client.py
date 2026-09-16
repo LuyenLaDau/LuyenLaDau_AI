@@ -315,27 +315,28 @@ class OllamaClient:
             f"- weaknesses: danh sách chuỗi các điểm yếu\n"
             f"- recommendations: danh sách chuỗi các lời khuyên cải thiện\n"
             f"- summary_comment: chuỗi nhận xét tổng kết theo đúng phong thái Persona\n\n"
-            f"Ví dụ JSON:\n"
+            f"LƯU Ý QUAN TRỌNG: TUYỆT ĐỐI KHÔNG ĐƯỢC SAO CHÉP VÍ DỤ DƯỚI ĐÂY. BẠN PHẢI TỰ PHÂN TÍCH VÀ ĐÁNH GIÁ DỰA TRÊN <lich_su> THỰC TẾ.\n\n"
+            f"Ví dụ JSON (CHỈ DÙNG THAM KHẢO CẤU TRÚC):\n"
             f"{{\n"
-            f'  "overall_score": 82.5,\n'
-            f'  "technical_score": 84.0,\n'
-            f'  "communication_score": 78.0,\n'
-            f'  "problem_solving_score": 80.0,\n'
-            f'  "system_design_score": 85.0,\n'
-            f'  "confidence_score": 75.0,\n'
-            f'  "culture_fit_score": 88.0,\n'
+            f'  "overall_score": 75.0,\n'
+            f'  "technical_score": 70.0,\n'
+            f'  "communication_score": 80.0,\n'
+            f'  "problem_solving_score": 72.0,\n'
+            f'  "system_design_score": 70.0,\n'
+            f'  "confidence_score": 85.0,\n'
+            f'  "culture_fit_score": 80.0,\n'
             f'  "rubrics": [\n'
-            f'    {{"name": "Tư Duy Kiến Trúc & System Design", "score": 17.0, "max_score": 20, "status": "good", "feedback": "Nhận xét chi tiết..."}},\n'
-            f'    {{"name": "Kiến Thức Kỹ Thuật Chuyên Sâu", "score": 16.5, "max_score": 20, "status": "good", "feedback": "Nhận xét..."}},\n'
-            f'    {{"name": "Khả Năng Diễn Đạt & Giao Tiếp", "score": 15.0, "max_score": 20, "status": "warning", "feedback": "Nhận xét..."}}\n'
+            f'    {{"name": "Tư Duy Kiến Trúc & System Design", "score": 14.0, "max_score": 20, "status": "warning", "feedback": "Nhận xét dựa trên câu trả lời của ứng viên..."}},\n'
+            f'    {{"name": "Kiến Thức Kỹ Thuật Chuyên Sâu", "score": 16.0, "max_score": 20, "status": "good", "feedback": "Nhận xét..."}},\n'
+            f'    {{"name": "Khả Năng Diễn Đạt & Giao Tiếp", "score": 15.0, "max_score": 20, "status": "good", "feedback": "Nhận xét..."}}\n'
             f'  ],\n'
-            f'  "strengths": ["Nắm chắc lý thuyết cốt lõi", "Diễn đạt rõ ràng"],\n'
-            f'  "weaknesses": ["Thiếu kinh nghiệm xử lý corner cases"],\n'
-            f'  "recommendations": ["Tìm hiểu thêm về Distributed Locking", "Thực hành tối ưu SQL"],\n'
+            f'  "strengths": ["Điểm mạnh 1 dựa trên lịch sử", "Điểm mạnh 2"],\n'
+            f'  "weaknesses": ["Điểm yếu 1 cần cải thiện"],\n'
+            f'  "recommendations": ["Lời khuyên 1", "Lời khuyên 2"],\n'
             f'  "summary_comment": "Nhận xét tổng kết..."\n'
             f"}}\n"
         )
-        raw = self.generate(prompt, temperature=TEMP_DETERMINISTIC, max_tokens=1024, format_json=True)
+        raw = self.generate(prompt, temperature=TEMP_FINALIZE, max_tokens=1024, format_json=True)
         parsed = extract_json_payload(raw, expected_type=dict)
         if parsed and isinstance(parsed, dict):
             score = min(100.0, max(0.0, float(parsed.get("overall_score", 75.0))))

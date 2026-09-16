@@ -59,3 +59,33 @@ def evaluate_comprehensive(req: ComprehensiveEvalRequest):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Lỗi đánh giá Tổng hợp: {str(e)}")
 
+from fastapi import UploadFile, File, Form
+from typing import Optional
+from app.schemas import CvRateResponse
+from app.core.cv_grader import cv_grader
+
+@router.post("/cv", response_model=CvRateResponse)
+async def evaluate_cv(
+    file: UploadFile = File(...),
+    target_role: str = Form(default="Software Engineer"),
+    job_description: Optional[str] = Form(default=None)
+):
+    """
+    Đánh giá CV tự động (End-to-End Rate CV):
+    - Microsoft MarkItDown chuyển PDF/DOCX thành Markdown.
+    - MiniLM BERT đối sánh danh sách Skills với JD (40% điểm Hard Skill).
+    - Llama 3.2 3B đánh giá chiều sâu kinh nghiệm/dự án (60% điểm) và sinh chú thích bút đỏ Rough.js.
+    """
+    try:
+        filename = file.filename or "cv_upload.pdf"
+        file_bytes = await file.read()
+        res = cv_grader.rate_cv(
+            file_bytes=file_bytes,
+            filename=filename,
+            target_role=target_role,
+            job_description=job_description
+        )
+        return res
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Lỗi trong quá trình chấm điểm CV: {str(e)}")
+

@@ -17,6 +17,7 @@ class Settings(BaseSettings):
 
     # Evaluation Model References
     EMBEDDING_MODEL_NAME: str = "all-MiniLM-L6-v2"
+    CV_EMBEDDING_MODEL_NAME: str = "paraphrase-multilingual-MiniLM-L12-v2"
     NLI_MODEL_NAME_EN: str = "cross-encoder/nli-deberta-v3-base"
     NLI_MODEL_NAME_VI: str = "itables/vi-mdeberta-v3-base-xnli"
 
