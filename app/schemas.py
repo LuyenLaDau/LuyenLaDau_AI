@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field
-from typing import Optional, List, Union
+from typing import Optional, List, Union, Dict
 from enum import Enum
 
 class PersonaEnum(str, Enum):
@@ -232,24 +232,36 @@ class CvProjectItem(BaseModel):
     title: str = Field(default="")
     description: str = Field(default="")
     stack: str = Field(default="")
+    bullets: List[CvBulletItem] = Field(default_factory=list)
 
 class CvEducationItem(BaseModel):
     degree: str = Field(default="")
     school: str = Field(default="")
     period: str = Field(default="")
+    details: Optional[str] = Field(default="")
+
+class CvCertificationItem(BaseModel):
+    name: str = Field(default="")
+    issuer: Optional[str] = Field(default="")
+    period: Optional[str] = Field(default="")
 
 class CvStructuredData(BaseModel):
     candidate: CvCandidateInfo = Field(default_factory=CvCandidateInfo)
     summary_text: str = Field(default="")
+    skills: List[str] = Field(default_factory=list)
+    skills_categories: Optional[Dict[str, List[str]]] = None
     experience: List[CvExperienceItem] = Field(default_factory=list)
     projects: List[CvProjectItem] = Field(default_factory=list)
     education: CvEducationItem = Field(default_factory=CvEducationItem)
+    education_list: List[CvEducationItem] = Field(default_factory=list)
+    certifications: List[CvCertificationItem] = Field(default_factory=list)
     extracted_skills: List[str] = Field(default_factory=list)
 
 class CvAnnotationItem(BaseModel):
     target_bullet_id: str = Field(..., description="Deterministic bullet ID being annotated")
     target_phrase: str = Field(..., description="Phrase in the bullet to highlight/modify")
     annotation_type: str = Field(..., description="'strikethrough' | 'circle' | 'wavy_underline' | 'checkmark'")
+    sentiment: Optional[str] = Field(default="bad", description="'good' (green) | 'bad' (red)")
     replacement_text: Optional[str] = Field(default=None, description="Suggested replacement wording if strikethrough")
     comment: Optional[str] = Field(default=None, description="Handwritten margin note / clarifying question")
 
