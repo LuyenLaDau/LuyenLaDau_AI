@@ -4,6 +4,7 @@ import pandas as pd
 from pathlib import Path
 
 CSV_PATH = Path("data/new_jobs.csv")
+STANDARDIZED_JSON_PATH = Path("data/job_role_benchmarks.json")
 OUTPUT_JSON_PATH = Path("data/synthetic_kb_jobs.json")
 
 # Standard acronym map for clean title & skill formatting
@@ -265,10 +266,12 @@ def main():
         
     print(f"Processed {len(synthetic_kb)} roles into level-differentiated objects.")
     
+    with open(STANDARDIZED_JSON_PATH, 'w', encoding='utf-8') as f:
+        json.dump(synthetic_kb, f, ensure_ascii=False, indent=2)
     with open(OUTPUT_JSON_PATH, 'w', encoding='utf-8') as f:
         json.dump(synthetic_kb, f, ensure_ascii=False, indent=2)
         
-    print(f"Successfully saved synthetic KB to {OUTPUT_JSON_PATH}")
+    print(f"Successfully saved KB benchmarks to {STANDARDIZED_JSON_PATH} and {OUTPUT_JSON_PATH}")
 
 if __name__ == '__main__':
     main()

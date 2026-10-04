@@ -21,9 +21,10 @@ from typing import List, Dict, Any, Set, Tuple
 sys.stdout.reconfigure(encoding='utf-8')
 
 DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
-JOBS_PATH = os.path.join(DATA_DIR, "synthetic_kb_jobs.json")
+JOBS_PATH = os.path.join(DATA_DIR, "job_role_benchmarks.json") if os.path.exists(os.path.join(DATA_DIR, "job_role_benchmarks.json")) else os.path.join(DATA_DIR, "synthetic_kb_jobs.json")
 BACKUP_KB_PATH = os.path.join(DATA_DIR, "knowledge_base_backup.json")
-OUTPUT_KB_PATH = os.path.join(DATA_DIR, "knowledge_base.json")
+OUTPUT_KB_PATH = os.path.join(DATA_DIR, "interview_qa_bank.json")
+OUTPUT_LEGACY_KB_PATH = os.path.join(DATA_DIR, "knowledge_base.json")
 
 # 1. Comprehensive Skill Definitions with Regex Patterns
 SKILL_DEFINITIONS = [
@@ -305,9 +306,11 @@ def main():
         
     print(f"-> Hoàn tất xử lý và làm giàu {len(enriched_kb)} bản ghi Q&A.")
     
-    # 6. Save to data/knowledge_base.json
-    print(f"-> Đang ghi dữ liệu mới ra {OUTPUT_KB_PATH}...")
+    # 6. Save to data/interview_qa_bank.json & data/knowledge_base.json
+    print(f"-> Đang ghi dữ liệu mới ra {OUTPUT_KB_PATH} và {OUTPUT_LEGACY_KB_PATH}...")
     with open(OUTPUT_KB_PATH, "w", encoding="utf-8") as f:
+        json.dump(enriched_kb, f, ensure_ascii=False, indent=2)
+    with open(OUTPUT_LEGACY_KB_PATH, "w", encoding="utf-8") as f:
         json.dump(enriched_kb, f, ensure_ascii=False, indent=2)
         
     print(f"=== THÀNH CÔNG! ĐÃ TÁI TẠO FILE: {OUTPUT_KB_PATH} ===")

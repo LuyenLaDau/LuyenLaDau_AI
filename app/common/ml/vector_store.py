@@ -40,29 +40,55 @@ class VectorStoreManager:
                     id SERIAL PRIMARY KEY,
                     content TEXT NOT NULL,
                     metadata JSONB,
-                    embedding vector(384) -- 384 dimensions for all-MiniLM-L6-v2
+                    embedding vector(384) -- 384 dimensions for paraphrase-multilingual-MiniLM-L12-v2
                 );
             """)
             conn.commit()
+            # Create HNSW index for high-speed cosine vector search
+            try:
+                cur.execute("""
+                    CREATE INDEX IF NOT EXISTS idx_doc_embeddings_hnsw 
+                    ON document_embeddings USING hnsw (embedding vector_cosine_ops);
+                """)
+                conn.commit()
+            except Exception as e:
+                print(f"[VectorStore Index Notice] HNSW index creation skipped or existing: {e}")
         conn.close()
 
-    def insert_documents(self, contents: List[str], embeddings: List[List[float]], metadatas: List[Dict[str, Any]] = None):
+    def insert_documents(self, contents: List[str], embeddings: List[List[float]], metadatas: List[Dict[str, Any]] = None, batch_size: int = 200):
+        """
+        Fast batch insertion using psycopg2.extras.execute_values for high throughput.
+        """
         conn = self.get_connection()
         if not conn:
             return
         if metadatas is None:
             metadatas = [{} for _ in contents]
 
+        data_tuples = [
+            (content, psycopg2.extras.Json(meta), emb)
+            for content, emb, meta in zip(contents, embeddings, metadatas)
+        ]
+
+        query = "INSERT INTO document_embeddings (content, metadata, embedding) VALUES %s;"
         with conn.cursor() as cur:
-            for content, emb, meta in zip(contents, embeddings, metadatas):
-                cur.execute(
-                    "INSERT INTO document_embeddings (content, metadata, embedding) VALUES (%s, %s, %s);",
-                    (content, psycopg2.extras.Json(meta), emb)
-                )
-            conn.commit()
+            for i in range(0, len(data_tuples), batch_size):
+                batch = data_tuples[i:i + batch_size]
+                psycopg2.extras.execute_values(cur, query, batch, template="(%s, %s, %s::vector)")
+                conn.commit()
         conn.close()
 
-    def similarity_search(self, query_embedding: List[float], top_k: int = 3) -> List[Dict[str, Any]]:
+    def similarity_search(
+        self,
+        query_embedding: List[float],
+        top_k: int = 3,
+        doc_type: str = None,
+        role: str = None,
+        level: str = None
+    ) -> List[Dict[str, Any]]:
+        """
+        Cosine similarity search with structured citation extraction and optional metadata filtering.
+        """
         conn = self.get_connection()
         if not conn:
             return []
@@ -70,22 +96,43 @@ class VectorStoreManager:
         results = []
         try:
             with conn.cursor() as cur:
-                # Cosine distance operator (<=>) in pgvector
-                cur.execute(
-                    """
+                where_clauses = []
+                params = [query_embedding, query_embedding]
+
+                if doc_type:
+                    where_clauses.append("metadata->>'doc_type' = %s")
+                    params.append(doc_type)
+                if role:
+                    where_clauses.append("metadata->>'role' ILIKE %s")
+                    params.append(f"%{role}%")
+                if level:
+                    where_clauses.append("metadata->>'level' ILIKE %s")
+                    params.append(f"%{level}%")
+
+                where_sql = ("WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
+                params.append(top_k)
+
+                sql = f"""
                     SELECT content, metadata, 1 - (embedding <=> %s::vector) AS similarity
                     FROM document_embeddings
+                    {where_sql}
                     ORDER BY embedding <=> %s::vector ASC
                     LIMIT %s;
-                    """,
-                    (query_embedding, query_embedding, top_k)
-                )
+                """
+
+                cur.execute(sql, tuple(params))
                 rows = cur.fetchall()
                 for row in rows:
+                    content = row[0]
+                    metadata = row[1] or {}
+                    similarity = round(float(row[2]), 4)
+                    citation = metadata.get("citation", f"[{metadata.get('source_file', 'unknown')}]")
+
                     results.append({
-                        "content": row[0],
-                        "metadata": row[1],
-                        "similarity": round(float(row[2]), 4)
+                        "content": content,
+                        "metadata": metadata,
+                        "citation": citation,
+                        "similarity": similarity
                     })
         except Exception as e:
             print(f"[VectorStore Query Error] {e}")

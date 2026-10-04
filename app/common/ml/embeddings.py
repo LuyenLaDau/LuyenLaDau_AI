@@ -5,10 +5,11 @@ from app.common.config import Config
 
 class EmbeddingEngine:
     """
-    Embedding service using all-MiniLM-L6-v2 for:
-    - Text vector encoding
-    - Cosine similarity computation
-    - Scenario A & B evaluation
+    Unified Embedding Service using paraphrase-multilingual-MiniLM-L12-v2 for:
+    - Multilingual text vector encoding (Vietnamese & English, 384 dimensions)
+    - Semantic similarity computation
+    - Scenario A (Concept Coverage) & Scenario B (Answer Relevance) evaluation
+    - Agentic RAG dense retrieval
     """
     def __init__(self, model_name: str = Config.EMBEDDING_MODEL_NAME):
         self.model_name = model_name
@@ -19,10 +20,11 @@ class EmbeddingEngine:
         if self._model is None:
             print(f"Loading Embedding Model: {self.model_name}...")
             self._model = SentenceTransformer(self.model_name)
+            self._model.max_seq_length = 384
         return self._model
 
-    def encode(self, sentences: List[str]):
-        return self.model.encode(sentences, convert_to_tensor=True)
+    def encode(self, sentences: List[str], convert_to_tensor: bool = True):
+        return self.model.encode(sentences, convert_to_tensor=convert_to_tensor)
 
     def compute_cosine_similarity(self, text1: str, text2: str) -> float:
         emb1 = self.encode([text1])

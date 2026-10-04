@@ -10,8 +10,8 @@ def test_answer_relevance_high_similarity():
     ]
     res = embedding_engine.evaluate_answer_relevance(orig, generated)
     
-    # Highly relevant questions should score high (>=0.60)
-    assert res["answer_relevance_score"] >= 0.60
+    # Highly relevant questions should score high (>=0.50 for multilingual model)
+    assert res["answer_relevance_score"] >= 0.50
     assert len(res["similarities"]) == 3
 
 def test_answer_relevance_low_similarity():

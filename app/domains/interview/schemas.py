@@ -191,8 +191,16 @@ class RAGQueryRequest(BaseModel):
     context_documents: Optional[List[str]] = Field(default=None, description="Danh sách văn bản/tài liệu truyền vào (tùy chọn)")
     top_k: int = Field(default=3, description="Số lượng tài liệu truy vấn pgvector tối đa")
 
+class CitationItem(BaseModel):
+    citation: str = Field(..., description="Chuỗi trích dẫn định dạng sẵn")
+    source_file: Optional[str] = Field(default="", description="Tên tệp nguồn")
+    doc_type: Optional[str] = Field(default="", description="Loại tài liệu")
+    similarity: Optional[float] = Field(default=0.0, description="Độ tương đồng cosine")
+    metadata: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Metadata chi tiết")
+
 class RAGQueryResponse(BaseModel):
     retrieved_contexts: List[str]
+    citations: List[CitationItem] = Field(default_factory=list, description="Danh sách các trích dẫn nguồn chuẩn hóa")
     generated_answer: str
     persona_used: str
 

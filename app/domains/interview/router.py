@@ -224,11 +224,20 @@ def rag_query(req: RAGQueryRequest):
     try:
         from app.common.llm.client import ollama_client
         retrieved_contexts = []
+        citations = []
 
         query_vector = embedding_engine.encode([req.question])[0].cpu().tolist()
         vector_results = vector_store.similarity_search(query_vector, top_k=req.top_k)
         if vector_results:
-            retrieved_contexts.extend([r["content"] for r in vector_results])
+            for r in vector_results:
+                retrieved_contexts.append(r["content"])
+                citations.append({
+                    "citation": r.get("citation", ""),
+                    "source_file": r.get("metadata", {}).get("source_file", ""),
+                    "doc_type": r.get("metadata", {}).get("doc_type", ""),
+                    "similarity": r.get("similarity", 0.0),
+                    "metadata": r.get("metadata", {})
+                })
 
         if req.context_documents:
             retrieved_contexts.extend(req.context_documents)
@@ -247,6 +256,7 @@ def rag_query(req: RAGQueryRequest):
 
         return {
             "retrieved_contexts": retrieved_contexts,
+            "citations": citations,
             "generated_answer": generated_answer,
             "persona_used": str(selected_persona.value if hasattr(selected_persona, "value") else selected_persona)
         }

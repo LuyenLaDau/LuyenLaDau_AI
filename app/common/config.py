@@ -14,8 +14,8 @@ class Settings(BaseSettings):
     # Vector DB / pgvector
     DATABASE_URL: str = "postgresql://postgres:password@localhost:5432/kltn_vector_db"
 
-    # Evaluation Model References
-    EMBEDDING_MODEL_NAME: str = "all-MiniLM-L6-v2"
+    # Evaluation & Retrieval Embedding Model (Multilingual 384-d)
+    EMBEDDING_MODEL_NAME: str = "paraphrase-multilingual-MiniLM-L12-v2"
     NLI_MODEL_NAME_EN: str = "cross-encoder/nli-deberta-v3-base"
 
     # Fine-Tuning LoRA Hyperparameters & Adapter Path

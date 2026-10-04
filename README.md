@@ -22,7 +22,7 @@ LuyenLaDau_AI/
 │   │   ├── rating.py           # Rating scale resolution
 │   │   ├── doc_parser.py       # Wrapper Microsoft MarkItDown (PDF/DOCX -> MD)
 │   │   ├── llm/                # Ollama client & JSON extraction utilities
-│   │   └── ml/                 # all-MiniLM embeddings, DeBERTa NLI & pgvector
+│   │   └── ml/                 # paraphrase-multilingual-MiniLM-L12-v2 embeddings, DeBERTa NLI & pgvector
 │   ├── domains/                # Các Business Domains độc lập
 │   │   ├── interview/          # Domain Mock Interview & Answer Evaluation
 │   │   │   ├── schemas.py      # DTOs: TurnMessage, Start, Turn, Finalize, Scenarios, Composite
