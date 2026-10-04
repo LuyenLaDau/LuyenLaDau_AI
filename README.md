@@ -15,30 +15,38 @@ LuyenLaDau_AI/
 ├── README.md
 ├── app/
 │   ├── main.py                 # FastAPI Web Server chính
-│   ├── schemas.py              # Pydantic Schemas (Request/Response Models, PersonaEnum)
-│   ├── routers/
-│   │   ├── evaluate.py         # Endpoints Kịch bản A (F1-Score) & Kịch bản B (Answer Relevance)
-│   │   ├── rag.py              # Endpoints RAG với pgvector & Persona System Prompt
-│   │   └── hallucination.py    # Endpoints NLI DeBERTa (Kiểm soát Ảo tưởng)
-│   └── core/
-│       ├── config.py           # Settings loader với Pydantic-Settings đọc .env
-│       ├── ollama_client.py    # Client giao tiếp với Ollama (llama3.2:3b)
-│       ├── embeddings.py       # Mô hình all-MiniLM-L6-v2 & Tính toán Similarity/F1
-│       ├── nli.py              # Mô hình DeBERTa Cross-Encoder NLI
-│       ├── vector_store.py     # Quản lý kết nối & similarity_search() PostgreSQL pgvector
-│       └── personas.py         # System prompts cho 4 Personas (Strict Tech Lead, HR, Senior, PM)
+│   ├── schemas.py              # Backward-compatibility schema re-exports
+│   ├── common/                 # Tầng dùng chung (Shared Infrastructure)
+│   │   ├── config.py           # Settings loader đọc .env
+│   │   ├── constants.py        # Centralized constants, penalties, weights
+│   │   ├── rating.py           # Rating scale resolution
+│   │   ├── doc_parser.py       # Wrapper Microsoft MarkItDown (PDF/DOCX -> MD)
+│   │   ├── llm/                # Ollama client & JSON extraction utilities
+│   │   └── ml/                 # all-MiniLM embeddings, DeBERTa NLI & pgvector
+│   ├── domains/                # Các Business Domains độc lập
+│   │   ├── interview/          # Domain Mock Interview & Answer Evaluation
+│   │   │   ├── schemas.py      # DTOs: TurnMessage, Start, Turn, Finalize, Scenarios, Composite
+│   │   │   ├── personas.py     # Personas system prompts
+│   │   │   ├── context.py      # Request context resolution
+│   │   │   ├── service.py      # Dialogue generator & LLM judge
+│   │   │   ├── evaluator.py    # CompositeEvaluator (LLM Judge 60% + F1 25% + AR 15% + NLI)
+│   │   │   └── router.py       # Endpoints: /mock-interview/*, /evaluate/*, /rag/*, /hallucination/*
+│   │   └── cv/                 # Domain CV Analysis & Rating
+│   │       ├── schemas.py      # DTOs: CvStructuredData, CvAnnotationItem, CvRateResponse
+│   │       ├── matcher.py      # Bipartite skill coverage matcher (JD vs CV skills)
+│   │       ├── grader.py       # Two-stage decoupled CV grader & Rough.js red-pen annotations
+│   │       └── router.py       # Endpoints: /evaluate/cv, /mock-interview/parse-cv
+│   ├── core/                   # Backward-compatibility shims
+│   └── routers/                # Backward-compatibility router shims
 ├── configs/
-│   └── config.py               # Redirect settings từ app.core.config
+│   └── config.py               # Redirect settings từ app.common.config
 ├── data/                       # Chứa file JSON/JSONL dataset
 ├── models/                     # Thư mục chứa file GGUF, Modelfile & LoRA Adapters
 ├── scripts/
 │   ├── download_hf.py          # Script tải dataset từ HuggingFace
-│   ├── clean_dataset.py        # Làm sạch & chuẩn hóa dataset (lọc Ankshi dataset)
+│   ├── clean_dataset.py        # Làm sạch & chuẩn hóa dataset
 │   └── build_vector_db.py      # Refresh/Seed kiến thức tài liệu vào PostgreSQL pgvector
-├── tests/
-│   ├── test_scenario_a.py      # Unit test kiểm tra công thức F1-Score / Recall / Precision
-│   ├── test_scenario_b.py      # Unit test kiểm tra Answer Relevance
-│   └── test_nli.py             # Unit test kiểm tra NLI Hallucination Score
+├── tests/                      # Unit tests & Integration tests
 └── training/
     ├── train_sft.py            # Huấn luyện SFT với QLoRA (NF4 4-bit)
     └── train_dpo.py            # Huấn luyện DPO (Direct Preference Optimization)

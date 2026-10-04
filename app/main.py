@@ -1,14 +1,19 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.routers import evaluate, rag, hallucination, interview
-
-# FastAPI Microservice Entrypoint for AI Answer Evaluation & Mock Interview Flow
-app = FastAPI(
-    title="AI Candidate Answer Evaluation & Hallucination Control API",
-    description="Microservice AI cho Khóa Luận Tốt Nghiệp: Llama 3.2 3B, RAG, BERT Score, Answer Relevance, NLI DeBERTa.",
-    version="2.0.1"
+from app.domains.interview.router import (
+    interview_router,
+    evaluate_answer_router,
+    rag_router,
+    hallucination_router
 )
+from app.domains.cv.router import cv_router
 
+# FastAPI Microservice Entrypoint for AI Candidate Answer Evaluation, Mock Interview & CV Rating
+app = FastAPI(
+    title="Luyện Là Đậu - AI Interview & CV Rating Microservice",
+    description="Microservice AI cho Khóa Luận Tốt Nghiệp: Llama 3.2 3B, RAG, BERT Score, Answer Relevance, NLI DeBERTa, CV Rating.",
+    version="2.1.0"
+)
 
 # CORS middleware for Java Backend / React Frontend cross-origin calls
 app.add_middleware(
@@ -19,21 +24,26 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Register Routers
-app.include_router(evaluate.router)
-app.include_router(rag.router)
-app.include_router(hallucination.router)
-app.include_router(interview.router)
+# Register Domain Routers
+# 1. Interview Domain
+app.include_router(interview_router)
+app.include_router(evaluate_answer_router)
+app.include_router(rag_router)
+app.include_router(hallucination_router)
+
+# 2. CV Domain
+app.include_router(cv_router)
 
 
 @app.get("/")
 def root_health_check():
     return {
         "status": "online",
-        "service": "AI Answer Evaluation Microservice",
-        "version": "2.0.0",
-        "architecture": "Clean Router-Core Pattern"
+        "service": "AI Interview & CV Rating Microservice",
+        "version": "2.1.0",
+        "architecture": "Domain-Driven Clean Architecture (interview, cv, common)"
     }
+
 
 if __name__ == "__main__":
     import uvicorn
