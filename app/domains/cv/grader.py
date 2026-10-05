@@ -26,7 +26,7 @@ from app.domains.cv.schemas import (
 
 # Prompts and configuration
 TEMP_EXTRACT = 0.0
-TEMP_EVALUATE = 0.1
+TEMP_EVALUATE = 0.0
 
 class Stage1RawOutput(BaseModel):
     name: Optional[str] = "Ứng viên"
