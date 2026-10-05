@@ -11,7 +11,7 @@ from app.domains.cv.router import cv_router
 # FastAPI Microservice Entrypoint for AI Candidate Answer Evaluation, Mock Interview & CV Rating
 app = FastAPI(
     title="Luyện Là Đậu - AI Interview & CV Rating Microservice",
-    description="Microservice AI cho Khóa Luận Tốt Nghiệp: Llama 3.2 3B, RAG, BERT Score, Answer Relevance, NLI DeBERTa, CV Rating.",
+    description="Microservice AI cho Khóa Luận Tốt Nghiệp: Groq API (Qwen 3.8 / OpenAI-compatible), RAG, BERT Score, Answer Relevance, NLI DeBERTa, CV Rating.",
     version="2.1.0"
 )
 

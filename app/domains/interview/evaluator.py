@@ -20,7 +20,7 @@ from app.domains.interview.schemas import ComprehensiveEvalRequest
 class CompositeEvaluator:
     """
     Unified Candidate Evaluation Engine combining:
-    - 60% Fine-tuned LLM Judge (SFT + DPO Llama 3.2)
+    - 60% Cloud LLM Judge (API-based evaluation)
     - 25% MiniLM Concept Coverage F1-Score
     - 15% MiniLM Answer Relevance Cosine Similarity
     - DeBERTa NLI Hallucination Gating Multiplier (1.0, 0.85, 0.50)

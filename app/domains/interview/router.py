@@ -183,7 +183,7 @@ def evaluate_scenario_a(req: ScenarioARequest):
 def evaluate_scenario_b(req: ScenarioBRequest):
     """
     Kịch bản B: Không có đáp án chuẩn (Answer Relevance - AR).
-    Dùng Llama 3.2 3B sinh 3 câu hỏi giả định -> Tính Cosine Similarity với câu hỏi gốc qua MiniLM.
+    Dùng Cloud LLM API sinh 3 câu hỏi giả định -> Tính Cosine Similarity với câu hỏi gốc qua MiniLM.
     """
     try:
         hypo_questions = interview_service.generate_hypothetical_questions(req.candidate_answer)
@@ -202,7 +202,7 @@ def evaluate_scenario_b(req: ScenarioBRequest):
 def evaluate_comprehensive(req: ComprehensiveEvalRequest):
     """
     Đánh giá Tổng hợp Toàn diện (Comprehensive Evaluation):
-    Kết hợp 60% LLM Judge (SFT+DPO), 25% MiniLM Concept F1, 15% Answer Relevance, DeBERTa NLI Multiplier và Phạt luật.
+    Kết hợp 60% Cloud LLM Judge, 25% MiniLM Concept F1, 15% Answer Relevance, DeBERTa NLI Multiplier và Phạt luật.
     """
     try:
         res = composite_evaluator.evaluate(req)
@@ -219,10 +219,10 @@ def rag_query(req: RAGQueryRequest):
     """
     RAG Endpoint: 
     1. Retrieval qua PostgreSQL pgvector hoặc văn bản truyền trực tiếp.
-    2. Persona System Prompt gắn vào prompt Llama 3.2 3B.
+    2. Persona System Prompt gắn vào prompt Cloud LLM API.
     """
     try:
-        from app.common.llm.client import ollama_client
+        from app.common.llm.client import api_llm_client
         retrieved_contexts = []
         citations = []
 
@@ -252,7 +252,7 @@ def rag_query(req: RAGQueryRequest):
             f"Câu hỏi: {req.question}\n\n"
             f"Trả lời:"
         )
-        generated_answer = ollama_client.generate(prompt, temperature=0.2)
+        generated_answer = api_llm_client.generate(prompt, temperature=0.2)
 
         return {
             "retrieved_contexts": retrieved_contexts,

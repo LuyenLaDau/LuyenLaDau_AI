@@ -1,4 +1,4 @@
 from .json_parser import extract_json_payload
-from .client import OllamaClient, ollama_client
+from .client import ApiLlmClient, api_llm_client
 
-__all__ = ["OllamaClient", "ollama_client", "extract_json_payload"]
+__all__ = ["ApiLlmClient", "api_llm_client", "extract_json_payload"]

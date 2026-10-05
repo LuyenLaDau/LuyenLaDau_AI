@@ -1,5 +1,5 @@
 from typing import List, Optional, Dict, Any
-from app.common.llm.client import ollama_client
+from app.common.llm.client import api_llm_client
 from app.common.llm.json_parser import extract_json_payload
 from app.common.constants import (
     TEMP_DETERMINISTIC,
@@ -13,11 +13,11 @@ from app.common.constants import (
 
 class InterviewService:
     """
-    Domain service for orchestrating mock interview dialogue and evaluations via Ollama.
+    Domain service for orchestrating mock interview dialogue and evaluations via Cloud LLM API.
     """
 
     def generate_hypothetical_questions(self, candidate_answer: str, llm_client: Optional[Any] = None) -> List[str]:
-        client = llm_client or ollama_client
+        client = llm_client or api_llm_client
         prompt = (
             f"Dựa trên câu trả lời sau đây của ứng viên, hãy tạo ra 3 câu hỏi ngắn gọn mà câu trả lời này hướng tới trả lời.\n"
             f"Trả lời dưới dạng danh sách JSON chỉ chứa 3 chuỗi câu hỏi.\n\n"
@@ -39,7 +39,7 @@ class InterviewService:
         persona_prompt: Optional[str] = None,
         llm_client: Optional[Any] = None
     ) -> Dict[str, Any]:
-        client = llm_client or ollama_client
+        client = llm_client or api_llm_client
         ref_text = f"<dap_an_tham_khao>\n{reference_answer}\n</dap_an_tham_khao>\n" if reference_answer else ""
         persona_context = f"Phong thái đóng vai: {persona_prompt}\n" if persona_prompt else ""
 
@@ -87,7 +87,7 @@ class InterviewService:
         cv_summary: Optional[str] = None,
         llm_client: Optional[Any] = None
     ) -> Dict[str, str]:
-        client = llm_client or ollama_client
+        client = llm_client or api_llm_client
         jd_text = f"<jd>\n{job_description}\n</jd>\n" if job_description else ""
         cv_text = f"<cv_ung_vien>\n{cv_summary}\n</cv_ung_vien>\n" if cv_summary else ""
 
@@ -130,7 +130,7 @@ class InterviewService:
         context_docs: Optional[List[str]] = None,
         llm_client: Optional[Any] = None
     ) -> str:
-        client = llm_client or ollama_client
+        client = llm_client or api_llm_client
         ref_docs = "\n---\n".join(context_docs) if context_docs else ""
         ans_clean = candidate_answer.strip()
 
@@ -208,7 +208,7 @@ class InterviewService:
         history_text: str = "",
         llm_client: Optional[Any] = None
     ) -> Dict[str, Any]:
-        client = llm_client or ollama_client
+        client = llm_client or api_llm_client
         prompt = (
             f"{persona_prompt}\n\n"
             f"Buổi phỏng vấn thử cho vị trí {target_role} (Cấp độ kỳ vọng: {seniority_level.upper()}) đã kết thúc.\n"

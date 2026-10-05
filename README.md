@@ -1,6 +1,6 @@
 # AI Microservice - Automated Candidate Answer Evaluation
 
-Dự án AI đánh giá tự động câu trả lời của ứng viên kết hợp **Llama 3.2 3B**, **BERT Score (Precision/Recall/F1)**, **Answer Relevance (Cosine Similarity)**, **pgvector RAG**, **Personas System Prompts** và **NLI (Natural Language Inference - Hallucination Control)**.
+Dự án AI đánh giá tự động câu trả lời của ứng viên kết hợp **Groq Cloud API (Qwen 3.8 / OpenAI-compatible endpoint)**, **BERT Score (Precision/Recall/F1)**, **Answer Relevance (Cosine Similarity)**, **pgvector RAG**, **Personas System Prompts** và **NLI (Natural Language Inference - Hallucination Control)**.
 
 ---
 
@@ -8,10 +8,10 @@ Dự án AI đánh giá tự động câu trả lời của ứng viên kết h�
 
 ```
 LuyenLaDau_AI/
-├── .env                        # Biến môi trường local (OLLAMA_HOST, DATABASE_URL, v.v.)
+├── .env                        # Biến môi trường local (AI_API_KEY, AI_API_URL, AI_MODEL, DATABASE_URL, v.v.)
 ├── .env.example                # File mẫu biến môi trường
 ├── Dockerfile                  # Dockerfile build image chạy cùng Docker Compose
-├── requirements.txt            # Thư viện Python (pydantic-settings, pgvector, pytest...)
+├── requirements.txt            # Thư viện Python (httpx, fastapi, pydantic-settings, pgvector, pytest...)
 ├── README.md
 ├── app/
 │   ├── main.py                 # FastAPI Web Server chính
@@ -21,14 +21,14 @@ LuyenLaDau_AI/
 │   │   ├── constants.py        # Centralized constants, penalties, weights
 │   │   ├── rating.py           # Rating scale resolution
 │   │   ├── doc_parser.py       # Wrapper Microsoft MarkItDown (PDF/DOCX -> MD)
-│   │   ├── llm/                # Ollama client & JSON extraction utilities
+│   │   ├── llm/                # Cloud LLM API client (Groq / OpenAI-compatible) & JSON parser
 │   │   └── ml/                 # paraphrase-multilingual-MiniLM-L12-v2 embeddings, DeBERTa NLI & pgvector
 │   ├── domains/                # Các Business Domains độc lập
 │   │   ├── interview/          # Domain Mock Interview & Answer Evaluation
 │   │   │   ├── schemas.py      # DTOs: TurnMessage, Start, Turn, Finalize, Scenarios, Composite
 │   │   │   ├── personas.py     # Personas system prompts
 │   │   │   ├── context.py      # Request context resolution
-│   │   │   ├── service.py      # Dialogue generator & LLM judge
+│   │   │   ├── service.py      # Dialogue generator & Cloud LLM judge
 │   │   │   ├── evaluator.py    # CompositeEvaluator (LLM Judge 60% + F1 25% + AR 15% + NLI)
 │   │   │   └── router.py       # Endpoints: /mock-interview/*, /evaluate/*, /rag/*, /hallucination/*
 │   │   └── cv/                 # Domain CV Analysis & Rating
@@ -41,15 +41,9 @@ LuyenLaDau_AI/
 ├── configs/
 │   └── config.py               # Redirect settings từ app.common.config
 ├── data/                       # Chứa file JSON/JSONL dataset
-├── models/                     # Thư mục chứa file GGUF, Modelfile & LoRA Adapters
 ├── scripts/
-│   ├── download_hf.py          # Script tải dataset từ HuggingFace
-│   ├── clean_dataset.py        # Làm sạch & chuẩn hóa dataset
 │   └── build_vector_db.py      # Refresh/Seed kiến thức tài liệu vào PostgreSQL pgvector
 ├── tests/                      # Unit tests & Integration tests
-└── training/
-    ├── train_sft.py            # Huấn luyện SFT với QLoRA (NF4 4-bit)
-    └── train_dpo.py            # Huấn luyện DPO (Direct Preference Optimization)
 ```
 
 ---

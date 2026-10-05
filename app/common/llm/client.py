@@ -1,5 +1,8 @@
+import os
+import json
+import logging
 import httpx
-from typing import Optional, List
+from typing import Optional, List, Dict, Any
 from app.common.config import settings
 from app.common.constants import (
     TEMP_DETERMINISTIC,
@@ -12,25 +15,38 @@ from app.common.constants import (
 )
 from app.common.llm.json_parser import extract_json_payload
 
-class OllamaClient:
+logger = logging.getLogger(__name__)
+
+
+class ApiLlmClient:
     """
-    Client wrapper for interacting with local Ollama instance (Llama 3.2 3B).
+    Lightweight Cloud API LLM Client (Groq / OpenAI-compatible endpoint).
+    Fully decoupled from any local models or runtimes.
     """
-    def __init__(self, host: Optional[str] = None, model: Optional[str] = None):
-        self._host = host
+    def __init__(
+        self,
+        api_key: Optional[str] = None,
+        api_url: Optional[str] = None,
+        model: Optional[str] = None
+    ):
+        self._api_key = api_key
+        self._api_url = api_url
         self._model = model
 
     @property
-    def host(self) -> str:
-        return self._host or getattr(settings, "OLLAMA_HOST", "http://localhost:11434")
+    def api_key(self) -> str:
+        return self._api_key or getattr(settings, "AI_API_KEY", "")
+
+    @property
+    def api_url(self) -> str:
+        url = self._api_url or getattr(settings, "AI_API_URL", "https://api.groq.com/openai/v1/chat/completions")
+        if url and not url.endswith("/chat/completions") and "/v1" in url:
+            url = url.rstrip("/") + "/chat/completions"
+        return url
 
     @property
     def model(self) -> str:
-        return self._model or getattr(settings, "OLLAMA_MODEL_NAME", "llama3.2:3b")
-
-    @property
-    def generate_url(self) -> str:
-        return f"{self.host}/api/generate"
+        return self._model or getattr(settings, "AI_MODEL", "qwen/qwen3.8-27b")
 
     def generate(
         self,
@@ -40,30 +56,66 @@ class OllamaClient:
         format_json: bool = False,
         repeat_penalty: float = REPEAT_PENALTY_DEFAULT
     ) -> str:
-        payload = {
-            "model": self.model,
-            "prompt": prompt,
-            "stream": False,
-            "options": {
-                "temperature": temperature,
-                "num_predict": max_tokens,
-                "repeat_penalty": repeat_penalty
-            }
+        if not self.api_key or not self.api_key.strip():
+            logger.warning("[ApiLlmClient] AI_API_KEY is not configured in .env.")
+            return ""
+
+        headers = {
+            "Authorization": f"Bearer {self.api_key.strip()}",
+            "Content-Type": "application/json"
         }
+
+        clamped_temp = max(0.0, min(2.0, float(temperature)))
+
+        messages = [
+            {"role": "user", "content": prompt}
+        ]
+
+        payload: Dict[str, Any] = {
+            "model": self.model,
+            "messages": messages,
+            "temperature": clamped_temp,
+            "max_tokens": max_tokens,
+            "stream": False
+        }
+
+        # If format_json is requested, append explicit JSON requirement to prompt
+        # and enforce json_object response_format if compatible
         if format_json:
-            payload["format"] = "json"
+            # Check if json keyword is present as required by OpenAI/Groq JSON mode
+            if "json" not in prompt.lower():
+                messages[0]["content"] += "\nReturn output in valid JSON format."
+            payload["response_format"] = {"type": "json_object"}
 
         try:
-            response = httpx.post(self.generate_url, json=payload, timeout=60.0)
+            response = httpx.post(self.api_url, headers=headers, json=payload, timeout=60.0)
             if response.status_code == 200:
-                return response.json().get("response", "").strip()
+                data = response.json()
+                choices = data.get("choices", [])
+                if choices and len(choices) > 0:
+                    return choices[0].get("message", {}).get("content", "").strip()
+                return ""
+            elif response.status_code == 400 and format_json:
+                # If json_object response_format is rejected (e.g. model returns array instead of object),
+                # retry once without response_format constraint and rely on extract_json_payload
+                payload.pop("response_format", None)
+                retry_resp = httpx.post(self.api_url, headers=headers, json=payload, timeout=60.0)
+                if retry_resp.status_code == 200:
+                    data = retry_resp.json()
+                    choices = data.get("choices", [])
+                    if choices and len(choices) > 0:
+                        return choices[0].get("message", {}).get("content", "").strip()
+                logger.error(f"[ApiLlmClient Error] Retry HTTP {retry_resp.status_code}: {retry_resp.text}")
+                return ""
             else:
-                print(f"[OllamaClient Error] HTTP status {response.status_code}: {response.text}")
+                logger.error(f"[ApiLlmClient Error] HTTP status {response.status_code}: {response.text}")
                 return ""
         except Exception as e:
-            print(f"[OllamaClient Exception] {e}")
+            logger.error(f"[ApiLlmClient Exception] {e}")
             return ""
 
 
-# Singleton instance
-ollama_client = OllamaClient()
+# Lightweight singleton instance
+api_llm_client = ApiLlmClient()
+
+

@@ -2,7 +2,7 @@ import pytest
 from fastapi.testclient import TestClient
 from app.main import app
 from app.schemas import PersonaEnum
-from app.core.ollama_client import extract_json_payload
+from app.common.llm import extract_json_payload
 
 client = TestClient(app)
 

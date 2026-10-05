@@ -5,11 +5,11 @@ class Settings(BaseSettings):
     ENVIRONMENT: str = "development"
     LOG_LEVEL: str = "INFO"
 
-    # Ollama & LLM
-    OLLAMA_HOST: str = "http://localhost:11434"
-    OLLAMA_MODEL_NAME: str = "llama3.2:3b"
-    BASE_MODEL_NAME: str = "meta-llama/Llama-3.2-3B-Instruct"
-    HF_TOKEN: str = ""
+    # AI API Configuration (Groq / OpenAI-compatible)
+    AI_API_KEY: str = ""
+    AI_API_URL: str = "https://api.groq.com/openai/v1/chat/completions"
+    AI_MODEL: str = "qwen/qwen3.8-27b"
+    MODEL_VERSION: str = "qwen-3.8-api"
 
     # Vector DB / pgvector
     DATABASE_URL: str = "postgresql://postgres:password@localhost:5432/kltn_vector_db"
@@ -17,15 +17,7 @@ class Settings(BaseSettings):
     # Evaluation & Retrieval Embedding Model (Multilingual 384-d)
     EMBEDDING_MODEL_NAME: str = "paraphrase-multilingual-MiniLM-L12-v2"
     NLI_MODEL_NAME_EN: str = "cross-encoder/nli-deberta-v3-base"
-
-    # Fine-Tuning LoRA Hyperparameters & Adapter Path
-    SFT_ADAPTER_PATH: str = "d:/KLTN/Code/models/sft_adapter"
-    DPO_ADAPTER_PATH: str = "d:/KLTN/Code/models/dpo_adapter"
-    MODEL_VERSION: str = "llama3.2-3b-sft-dpo-v1"
-    LORA_R: int = 16
-    LORA_ALPHA: int = 32
-    LORA_DROPOUT: float = 0.05
-    DPO_BETA: float = 0.1
+    HF_TOKEN: str = ""
 
     # Composite Evaluation Weights
     WEIGHT_LLM_JUDGE: float = 0.60

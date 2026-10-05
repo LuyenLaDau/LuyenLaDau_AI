@@ -6,7 +6,7 @@ from typing import Dict, Any, List, Optional
 from pydantic import BaseModel, Field
 
 from app.common.doc_parser import doc_parser
-from app.common.llm.client import ollama_client
+from app.common.llm.client import api_llm_client
 from app.common.llm.json_parser import extract_json_payload
 from app.common.ml.embeddings import embedding_engine
 from app.domains.cv.matcher import compute_bipartite_skill_coverage
@@ -66,7 +66,7 @@ class CvGrader:
     Two-Stage Decoupled AI CV Evaluation Engine:
     - Stage 1: Fast structural markdown parsing & entity/skill extraction with deterministic bullet IDs.
     - Skill Match: 40% Bipartite Cosine Similarity via SentenceTransformers (MiniLM).
-    - Stage 2: Deep qualitative assessment (60% normalized) + red-pen teacher annotations using Llama 3.2 3B.
+    - Stage 2: Deep qualitative assessment (60% normalized) + red-pen teacher annotations using Cloud LLM API (Qwen 3.8).
     """
 
     def rate_cv(
@@ -793,7 +793,7 @@ class CvGrader:
                 f"Trích xuất thông tin CV thành JSON Object gồm: name, email, phone, location, summary, skills, experience, projects, education.\n"
                 f"Văn bản CV:\n```markdown\n{raw_markdown[:4000]}\n```\n"
             )
-            raw_llm = ollama_client.generate(llm_prompt, temperature=TEMP_EXTRACT, max_tokens=1500, format_json=True)
+            raw_llm = api_llm_client.generate(llm_prompt, temperature=TEMP_EXTRACT, max_tokens=1500, format_json=True)
             parsed_llm = extract_json_payload(raw_llm, expected_type=dict) or {}
             if parsed_llm.get("experience"):
                 for exp_i, exp in enumerate(parsed_llm["experience"]):
@@ -830,7 +830,7 @@ class CvGrader:
                 f"CV:\n{raw_markdown[:2500]}\n\n"
                 f"Xuất dưới dạng JSON Array các chuỗi ngắn gọn. Ví dụ: [\"Java\", \"Spring Boot\", \"ReactJS\", \"Git\", \"PostgreSQL\"].\n"
             )
-            raw_sk = ollama_client.generate(skill_prompt, temperature=TEMP_EXTRACT, max_tokens=256, format_json=True)
+            raw_sk = api_llm_client.generate(skill_prompt, temperature=TEMP_EXTRACT, max_tokens=256, format_json=True)
             llm_skills = extract_json_payload(raw_sk, expected_type=list) or []
             if isinstance(llm_skills, list):
                 clean_skills.extend([str(s).strip() for s in llm_skills if s])
@@ -862,7 +862,7 @@ class CvGrader:
             f"JD:\n{job_description[:1500]}\n\n"
             f"Xuất dưới dạng JSON Array các chuỗi kỹ năng chuẩn ngắn gọn (tiếng Anh hoặc thuật ngữ chuẩn). Ví dụ: [\"Java\", \"Spring Boot\", \"Docker\", \"PostgreSQL\", \"Microservices\"].\n"
         )
-        raw = ollama_client.generate(prompt, temperature=TEMP_EXTRACT, max_tokens=256, format_json=True)
+        raw = api_llm_client.generate(prompt, temperature=TEMP_EXTRACT, max_tokens=256, format_json=True)
         parsed = extract_json_payload(raw, expected_type=list)
         if parsed and isinstance(parsed, list):
             return [str(s).strip() for s in parsed if s and str(s).strip()]
@@ -905,7 +905,7 @@ class CvGrader:
 
         for attempt in range(2):
             try:
-                raw = ollama_client.generate(prompt, temperature=TEMP_EVALUATE if attempt == 0 else 0.0, max_tokens=1024, format_json=True)
+                raw = api_llm_client.generate(prompt, temperature=TEMP_EVALUATE if attempt == 0 else 0.0, max_tokens=1024, format_json=True)
                 parsed = extract_json_payload(raw, expected_type=dict)
                 if parsed and isinstance(parsed, dict):
                     d1 = float(parsed.get("d1_experience_context_score", 14.0))

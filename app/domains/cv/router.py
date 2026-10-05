@@ -18,7 +18,7 @@ async def evaluate_cv(
     Đánh giá CV tự động (End-to-End Rate CV):
     - Microsoft MarkItDown chuyển PDF/DOCX thành Markdown.
     - MiniLM BERT đối sánh danh sách Skills với JD (40% điểm Hard Skill).
-    - Llama 3.2 3B đánh giá chiều sâu kinh nghiệm/dự án (60% điểm) và sinh chú thích bút đỏ Rough.js.
+    - Cloud LLM API đánh giá chiều sâu kinh nghiệm/dự án (60% điểm) và sinh chú thích bút đỏ Rough.js.
     """
     try:
         filename = file.filename or "cv_upload.pdf"

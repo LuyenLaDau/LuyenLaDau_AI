@@ -72,6 +72,13 @@ class EmbeddingEngine:
         import numpy as np
         from app.common.rating import resolve_rating_floor_based
 
+        if not hypothetical_questions:
+            return {
+                "answer_relevance_score": 0.0,
+                "similarities": [],
+                "rating": resolve_rating_floor_based(0.0, Config.SCENARIO_B_RATING)
+            }
+
         orig_emb = self.encode([original_question])
         hypo_embs = self.encode(hypothetical_questions)
 
