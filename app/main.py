@@ -2,6 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.domains.interview.router import (
     interview_router,
+    ws_router,
     evaluate_answer_router,
     rag_router,
     hallucination_router
@@ -27,6 +28,7 @@ app.add_middleware(
 # Register Domain Routers
 # 1. Interview Domain
 app.include_router(interview_router)
+app.include_router(ws_router)
 app.include_router(evaluate_answer_router)
 app.include_router(rag_router)
 app.include_router(hallucination_router)

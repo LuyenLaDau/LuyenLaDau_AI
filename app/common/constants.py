@@ -31,6 +31,10 @@ MIN_REFERENCE_ANSWER_LENGTH: int = 5
 NLI_CONTRADICTION_LOW_THRESHOLD: float = 0.20
 NLI_CONTRADICTION_HIGH_THRESHOLD: float = 0.50
 
+# RAG & Knowledge Base thresholds
+SIMILARITY_THRESHOLD_RAG: float = 0.65     # Minimum cosine similarity to inject doc into prompt
+RELEVANCE_STEERING_THRESHOLD: float = 40.0 # Score threshold below which answer is flagged off-topic
+
 # Temperature constants
 TEMP_DETERMINISTIC: float = 0.0   # hypothetical questions, JSON extraction-heavy tasks
 TEMP_JUDGE: float = 0.1           # single-answer scoring

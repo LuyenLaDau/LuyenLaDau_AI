@@ -114,6 +114,61 @@ class ApiLlmClient:
             logger.error(f"[ApiLlmClient Exception] {e}")
             return ""
 
+    async def stream_generate(
+        self,
+        prompt: str,
+        temperature: float = TEMP_CHAT,
+        max_tokens: int = 512,
+    ):
+        """
+        Async generator stream từng token trực tiếp từ Groq API (SSE chunks) về WebSocket/SSE client.
+        """
+        if not self.api_key or not self.api_key.strip():
+            logger.warning("[ApiLlmClient] AI_API_KEY is not configured in .env.")
+            return
+
+        headers = {
+            "Authorization": f"Bearer {self.api_key.strip()}",
+            "Content-Type": "application/json"
+        }
+        clamped_temp = max(0.0, min(2.0, float(temperature)))
+        payload = {
+            "model": self.model,
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": clamped_temp,
+            "max_tokens": max_tokens,
+            "stream": True  # Kích hoạt streaming từ Groq
+        }
+
+        try:
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                async with client.stream("POST", self.api_url, headers=headers, json=payload) as response:
+                    if response.status_code != 200:
+                        error_body = await response.aread()
+                        logger.error(f"[ApiLlmClient Stream Error] HTTP {response.status_code}: {error_body.decode('utf-8', errors='ignore')}")
+                        return
+
+                    async for line in response.aiter_lines():
+                        line = line.strip()
+                        if not line:
+                            continue
+                        if line.startswith("data: "):
+                            data_str = line[6:].strip()
+                            if data_str == "[DONE]":
+                                break
+                            try:
+                                chunk = json.loads(data_str)
+                                choices = chunk.get("choices", [])
+                                if choices:
+                                    delta = choices[0].get("delta", {})
+                                    token = delta.get("content", "")
+                                    if token:
+                                        yield token
+                            except Exception:
+                                continue
+        except Exception as e:
+            logger.error(f"[ApiLlmClient Stream Exception] {e}")
+
 
 # Lightweight singleton instance
 api_llm_client = ApiLlmClient()

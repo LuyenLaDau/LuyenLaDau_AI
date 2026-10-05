@@ -51,6 +51,10 @@ class InterviewService:
             f"<cau_tra_loi_ung_vien>\n{candidate_answer}\n</cau_tra_loi_ung_vien>\n"
             f"{ref_text}"
             f"### HẾT DỮ LIỆU THAM KHẢO ###\n\n"
+            f"NGUYÊN TẮC ĐÁNH GIÁ (QUAN TRỌNG):\n"
+            f"1. <dap_an_tham_khao> là căn cứ gợi ý, KHÔNG PHẢI đáp án duy nhất.\n"
+            f"2. Nếu ứng viên đề xuất một hướng tiếp cận kỹ thuật khác, giải pháp hoặc công nghệ thay thế hợp lý (Alternative Approach / Industry Best Practices) giải quyết đúng vấn đề của câu hỏi, hãy ĐÁNH GIÁ CAO tư duy và cho điểm tốt, tuyệt đối không coi là sai sót chỉ vì khác tài liệu.\n"
+            f"3. Chỉ trừ điểm nếu câu trả lời sai bản chất kỹ thuật, mâu thuẫn logic nghiêm trọng, hoặc hoàn toàn lạc đề so với câu hỏi.\n\n"
             f"Hãy đánh giá câu trả lời trên và xuất kết quả dưới dạng duy nhất một JSON object có các field: reasoning_score (float 0-100), strengths (list str), improvements (list str), persona_comment (str).\n"
             f"Ví dụ format JSON:\n"
             f"{{\n"
@@ -119,7 +123,7 @@ class InterviewService:
             "first_question": f"Để bắt đầu, bạn hãy giới thiệu bản thân và tóm tắt những kinh nghiệm nổi bật nhất liên quan đến vị trí {target_role}?"
         }
 
-    def generate_interview_turn(
+    def _build_turn_prompt(
         self,
         persona_prompt: str,
         target_role: str,
@@ -128,9 +132,8 @@ class InterviewService:
         candidate_answer: str = "",
         job_description: Optional[str] = None,
         context_docs: Optional[List[str]] = None,
-        llm_client: Optional[Any] = None
+        is_off_topic: bool = False
     ) -> str:
-        client = llm_client or api_llm_client
         ref_docs = "\n---\n".join(context_docs) if context_docs else ""
         ans_clean = candidate_answer.strip()
 
@@ -141,13 +144,19 @@ class InterviewService:
         )
 
         if is_garbage:
-            garbage_instruction = (
+            turn_instruction = (
                 f"Câu trả lời của ứng viên không có nội dung rõ ràng.\n"
                 f"Hãy lịch sự nhắc nhở ứng viên câu trả lời cần rõ ý hơn, sau đó đặt một câu hỏi KỸ THUẬT MỚI KHÁC NHAU về vị trí {target_role} (không lặp lại bất kỳ câu hỏi nào trong lịch sử bên dưới)."
             )
+        elif is_off_topic:
+            turn_instruction = (
+                f"LƯU Ý: Câu trả lời của ứng viên có dấu hiệu lạc đề hoặc chưa tập trung vào trọng tâm câu hỏi phỏng vấn trước đó.\n"
+                f"Hãy nhận xét ngắn gọn theo đúng phong thái Persona, nhẹ nhàng hướng dẫn (steer) ứng viên quay lại trọng tâm chủ đề kỹ thuật của vị trí {target_role}, hoặc đặt một câu hỏi làm rõ cụ thể để giúp ứng viên trả lời đúng hướng."
+            )
         else:
-            garbage_instruction = (
-                f"Ứng viên đã trả lời. Dựa trên nội dung câu trả lời, hãy đặt câu hỏi đào sâu hoặc chuyển sang chủ đề kỹ thuật mới phù hợp với vị trí {target_role} (không lặp lại bất kỳ câu hỏi nào trong lịch sử bên dưới)."
+            turn_instruction = (
+                f"Ứng viên đã trả lời. Dựa trên nội dung câu trả lời, hãy đặt câu hỏi đào sâu hoặc chuyển sang chủ đề kỹ thuật mới phù hợp với vị trí {target_role} (không lặp lại bất kỳ câu hỏi nào trong lịch sử bên dưới).\n"
+                f"Nếu ứng viên đưa ra một giải pháp kỹ thuật đúng đắn khác biệt với tài liệu tham khảo, hãy ghi nhận và đào sâu về giải pháp của họ."
             )
 
         jd_block = f"<jd>\n{job_description}\n</jd>\n" if job_description else ""
@@ -163,12 +172,37 @@ class InterviewService:
             f"<lich_su>\n{history_text}\n</lich_su>\n"
             f"<cau_tra_loi_ung_vien>\n{ans_clean}\n</cau_tra_loi_ung_vien>\n"
             f"### HẾT DỮ LIỆU THAM KHẢO ###\n\n"
-            f"{garbage_instruction}\n\n"
+            f"{turn_instruction}\n\n"
             f"Yêu cầu đầu ra (bắt buộc):\n"
             f"- CHỈ viết LỜI THOẠI của người phỏng vấn. KHÔNG giải thích, KHÔNG phân tích, KHÔNG nhắc đến nhật ký hay hệ thống nội bộ.\n"
             f"- KHÔNG bắt đầu bằng 'Tôi xin lỗi', 'Hãy bắt đầu lại', 'Scratch', hay bất kỳ nhãn nội bộ nào.\n"
             f"- Tối đa 3-4 câu, súc tích.\n"
             f"Lời thoại:"
+        )
+        return prompt
+
+    def generate_interview_turn(
+        self,
+        persona_prompt: str,
+        target_role: str,
+        seniority_level: str = "junior",
+        history_text: str = "",
+        candidate_answer: str = "",
+        job_description: Optional[str] = None,
+        context_docs: Optional[List[str]] = None,
+        is_off_topic: bool = False,
+        llm_client: Optional[Any] = None
+    ) -> str:
+        client = llm_client or api_llm_client
+        prompt = self._build_turn_prompt(
+            persona_prompt=persona_prompt,
+            target_role=target_role,
+            seniority_level=seniority_level,
+            history_text=history_text,
+            candidate_answer=candidate_answer,
+            job_description=job_description,
+            context_docs=context_docs,
+            is_off_topic=is_off_topic
         )
         res = client.generate(prompt, temperature=TEMP_CHAT, max_tokens=400, repeat_penalty=REPEAT_PENALTY_CHAT)
         if res and res.strip():
@@ -199,6 +233,44 @@ class InterviewService:
             return str(clean_res)
 
         return f"Cảm ơn câu trả lời của bạn. Bạn có thể đưa ra một ví dụ cụ thể từ dự án thực tế của bạn liên quan đến vị trí {target_role} ({seniority_level.upper()}) không?"
+
+    async def generate_interview_turn_stream(
+        self,
+        persona_prompt: str,
+        target_role: str,
+        seniority_level: str = "junior",
+        history_text: str = "",
+        candidate_answer: str = "",
+        job_description: Optional[str] = None,
+        context_docs: Optional[List[str]] = None,
+        is_off_topic: bool = False,
+        llm_client: Optional[Any] = None
+    ):
+        """
+        Async generator stream từng token của lượt đối thoại phỏng vấn từ Groq API.
+        Giữ nguyên 100% logic prompt bối cảnh: Persona, lịch sử, JD, tài liệu RAG, lọc rác/toxic.
+        """
+        client = llm_client or api_llm_client
+        prompt = self._build_turn_prompt(
+            persona_prompt=persona_prompt,
+            target_role=target_role,
+            seniority_level=seniority_level,
+            history_text=history_text,
+            candidate_answer=candidate_answer,
+            job_description=job_description,
+            context_docs=context_docs,
+            is_off_topic=is_off_topic
+        )
+
+        has_tokens = False
+        async for token in client.stream_generate(prompt, temperature=TEMP_CHAT, max_tokens=400):
+            has_tokens = True
+            yield token
+
+        if not has_tokens:
+            fallback = f"Cảm ơn câu trả lời của bạn. Bạn có thể chia sẻ sâu hơn về một tình huống thực tế liên quan đến {target_role} ({seniority_level.upper()}) mà bạn đã từng xử lý không?"
+            for word in fallback.split(" "):
+                yield word + " "
 
     def generate_interview_finalize(
         self,

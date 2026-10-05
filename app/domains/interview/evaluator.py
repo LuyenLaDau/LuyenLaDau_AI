@@ -82,8 +82,21 @@ class CompositeEvaluator:
         b_res = embedding_engine.evaluate_answer_relevance(req.original_question, hypo_questions)
         answer_relevance_score = b_res["answer_relevance_score"] * 100.0
 
-        # 5. DeBERTa NLI Hallucination Check
-        premise = req.reference_answer if req.reference_answer else req.original_question
+        # 5. DeBERTa NLI Hallucination Check (Adaptive Premise & Guardrail)
+        # Nếu ứng viên chọn hướng tiếp cận khác (concept_f1 thấp) nhưng trả lời bám sát câu hỏi (relevance >= 65%),
+        # hoặc LLM Judge chấm tốt (>= 75.0), dùng original_question làm premise để tránh phạt oan giải pháp thay thế.
+        is_alternative_approach = (
+            req.reference_answer
+            and answer_relevance_score >= 65.0
+            and llm_score >= 70.0
+            and concept_coverage_f1 < 60.0
+        )
+
+        if is_alternative_approach or not req.reference_answer:
+            premise = req.original_question
+        else:
+            premise = req.reference_answer
+
         nli_res = nli_engine.evaluate_hallucination(premise, candidate_text)
         contradiction_prob = float(nli_res.get("contradiction", 0.0))
         nli_trustability = max(0.0, min(100.0, round((1.0 - contradiction_prob) * 100.0, 2)))
@@ -93,8 +106,13 @@ class CompositeEvaluator:
         elif NLI_CONTRADICTION_LOW_THRESHOLD < contradiction_prob <= NLI_CONTRADICTION_HIGH_THRESHOLD:
             nli_multiplier = 0.85
         else:
-            nli_multiplier = 0.50
-            penalty_reasons.append("Phát hiện mâu thuẫn/ảo tưởng kỹ thuật nghiêm trọng từ NLI model.")
+            # Chỉ phạt nặng 0.50 nếu LLM Judge cũng đánh giá thấp (< 60 điểm) để tránh trừ oan giải pháp thay thế
+            if llm_score < 60.0:
+                nli_multiplier = 0.50
+                penalty_reasons.append("Phát hiện mâu thuẫn/ảo tưởng kỹ thuật nghiêm trọng từ NLI model.")
+            else:
+                nli_multiplier = 0.85
+                penalty_reasons.append("Có sự khác biệt đáng kể so với tài liệu tham khảo nhưng giải pháp có cơ sở lập luận.")
 
         # 6. Composite Score Calculation
         base_score = (

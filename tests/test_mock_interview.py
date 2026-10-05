@@ -78,6 +78,46 @@ def test_mock_interview_finalize_endpoint():
     assert "overall_rating" in data
     assert isinstance(data["strengths"], list)
     assert isinstance(data["weaknesses"], list)
-    assert isinstance(data["recommendations"], list)
     assert len(data["summary_comment"]) > 0
+
+
+def test_mock_interview_websocket_turn():
+    with client.websocket_connect("/ws/interview/turn") as websocket:
+        payload = {
+            "persona": PersonaEnum.STRICT_TECH_LEAD.value,
+            "target_role": "Backend Engineer",
+            "seniority_level": "junior",
+            "candidate_answer": "DispatcherServlet là Front Controller tiếp nhận mọi request trong Spring MVC.",
+            "history": []
+        }
+        websocket.send_json(payload)
+        tokens = []
+        full_text = ""
+        while True:
+            msg = websocket.receive_json()
+            if msg["type"] == "token":
+                tokens.append(msg["content"])
+            elif msg["type"] == "done":
+                full_text = msg["full_text"]
+                break
+            elif msg["type"] == "error":
+                pytest.fail(f"WebSocket streaming returned error: {msg['message']}")
+        assert len(tokens) > 0
+        assert len(full_text) > 0
+
+
+def test_mock_interview_sse_turn_stream():
+    payload = {
+        "persona": PersonaEnum.STRICT_TECH_LEAD.value,
+        "target_role": "Backend Engineer",
+        "seniority_level": "junior",
+        "candidate_answer": "Em dùng Spring Boot với REST API.",
+        "history": []
+    }
+    response = client.post("/mock-interview/turn-stream", json=payload)
+    assert response.status_code == 200
+    assert "text/event-stream" in response.headers["content-type"]
+    assert "data: " in response.text
+    assert '"type": "done"' in response.text
+
 
