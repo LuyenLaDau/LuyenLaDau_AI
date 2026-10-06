@@ -150,8 +150,12 @@ class FaceProctorEngine:
         landmarks: List[List[int]]
     ) -> Tuple[bool, str]:
         """
-        Enhanced Occlusion Detection (Hands covering face, masks, sunglasses, object blockage).
-        Fixes the bug where hand coverage falsely triggered head pose angle warnings.
+        Multi-Factor Occlusion Detection:
+        1. Geometric landmark consistency (eye distance, mouth distance, nose-to-mouth ratio, symmetry).
+        2. Lip redness (YCrCb Cr contrast) & horizontal oral fissure gradient verification vs finger intrusion.
+        3. Eye region iris/pupil contrast verification.
+        4. Directional texture & finger edge analysis across lower face.
+        5. Mask & cloth coverage check.
         """
         orig_h, orig_w = frame.shape[:2]
         x, y, w, h = bbox
@@ -177,53 +181,101 @@ class FaceProctorEngine:
         mouth_center = ((r_mouth[0] + l_mouth[0]) / 2.0, (r_mouth[1] + l_mouth[1]) / 2.0)
         nose_mouth_dist = math.hypot(mouth_center[0] - nose[0], mouth_center[1] - nose[1])
 
-        # Eyes or mouth collapsed (landmarks drifting into each other when hand covers)
-        if eye_dist < 12.0:
+        # Eyes or mouth collapsed
+        if eye_dist < 18.0:
             return True, "Vùng mắt bị che khuất"
 
-        if mouth_dist < 8.0:
+        if mouth_dist < 12.0 or (eye_dist > 20.0 and (mouth_dist / eye_dist) < 0.22):
             return True, "Vùng miệng bị che khuất"
 
-        # Nose to mouth ratio: in human faces, nose-to-mouth distance is proportional to eye distance
-        if eye_dist > 15.0:
-            ratio_nm = nose_mouth_dist / eye_dist
-            if ratio_nm < 0.20:
-                # Hand covering lower face pushing mouth landmarks upwards
-                return True, "Vùng miệng hoặc cằm bị che khuất"
+        # Nose to mouth ratio: in human faces, nose-to-mouth distance is proportional to eye distance (~0.45 - 0.70)
+        ratio_nm = (nose_mouth_dist / eye_dist) if eye_dist > 10.0 else 0.5
+        if eye_dist > 20.0 and ratio_nm < 0.26:
+            return True, "Vùng miệng hoặc cằm bị che khuất"
 
         # Eye-to-mouth vertical symmetry comparison
         r_eye_mouth = math.hypot(r_mouth[0] - r_eye[0], r_mouth[1] - r_eye[1])
         l_eye_mouth = math.hypot(l_mouth[0] - l_eye[0], l_mouth[1] - l_eye[1])
         if r_eye_mouth > 10 and l_eye_mouth > 10:
             asymmetry_ratio = max(r_eye_mouth, l_eye_mouth) / max(0.1, min(r_eye_mouth, l_eye_mouth))
-            # Severe vertical asymmetry suggests one side of face is covered by hand
-            if asymmetry_ratio > 2.2:
+            if asymmetry_ratio > 1.70:
                 return True, "Một bên mặt bị che khuất"
 
-        # 2. Nose centering check relative to eyes
+        # Nose centering check relative to eyes
         eye_mid_x = (r_eye[0] + l_eye[0]) / 2.0
-        eye_mid_y = (r_eye[1] + l_eye[1]) / 2.0
         eye_span = max(1.0, eye_dist)
         nose_offset_ratio = abs(nose[0] - eye_mid_x) / eye_span
-        if nose_offset_ratio > 0.8:
+        if nose_offset_ratio > 0.65:
             return True, "Khuôn mặt bị che một phần hoặc biến dạng"
 
-        # 3. Hand edge & texture density check on lower half of face
-        # When a hand is placed over the mouth/chin, it introduces dense horizontal/diagonal edges
-        lower_face_y = int(roi_h * 0.55)
+        # 2. Hand Texture & Edge Analysis on Lower Face (Mouth/Chin coverage)
+        lower_face_y = int(roi_h * 0.50)
         lower_face_roi = face_roi[lower_face_y:, :]
+        lower_gray = None
         if lower_face_roi.size > 0:
             lower_gray = cv2.cvtColor(lower_face_roi, cv2.COLOR_BGR2GRAY)
-            # Sobel horizontal and vertical gradients
             sobelx = cv2.Sobel(lower_gray, cv2.CV_64F, 1, 0, ksize=3)
             sobely = cv2.Sobel(lower_gray, cv2.CV_64F, 0, 1, ksize=3)
-            edge_energy = np.mean(np.sqrt(sobelx**2 + sobely**2))
+            edge_energy = float(np.mean(np.sqrt(sobelx**2 + sobely**2)))
+            vert_energy = float(np.mean(np.abs(sobelx)))
+            horiz_energy = float(np.mean(np.abs(sobely)))
 
-            # Normal smooth lower face has low edge energy; fingers crossing face increase edge energy sharply
-            if edge_energy > 75.0 and ratio_nm < 0.35:
+            # Fingers crossing lower face produce prominent vertical/diagonal edge energy
+            if edge_energy > 38.0 and ratio_nm < 0.42:
                 return True, "Phát hiện bàn tay che vùng mặt"
 
-        # 4. Mask / Cloth check (HSV skin ratio check)
+            if vert_energy > 28.0 and vert_energy > 1.35 * max(1.0, horiz_energy):
+                return True, "Phát hiện bàn tay hoặc ngón tay che nửa dưới mặt"
+
+        # 3. Lip Redness & Mouth Opening Gradient Check
+        # Convert to YCrCb to evaluate lip redness contrast against cheek skin
+        ycrcb_roi = cv2.cvtColor(face_roi, cv2.COLOR_BGR2YCrCb)
+        cr_channel = ycrcb_roi[:, :, 1]
+
+        cheek_y1, cheek_y2 = int(roi_h * 0.30), int(roi_h * 0.45)
+        cheek_cr = float(np.mean(cr_channel[cheek_y1:cheek_y2, :])) if cheek_y2 > cheek_y1 else 140.0
+
+        mc_x = int(mouth_center[0] - x1)
+        mc_y = int(mouth_center[1] - y1)
+        mw_half = max(6, int(mouth_dist * 0.35))
+        mh_half = max(4, int(eye_dist * 0.15))
+
+        mx1 = max(0, mc_x - mw_half)
+        mx2 = min(roi_w, mc_x + mw_half)
+        my1 = max(0, mc_y - mh_half)
+        my2 = min(roi_h, mc_y + mh_half)
+
+        if (mx2 - mx1) > 8 and (my2 - my1) > 6 and lower_gray is not None:
+            mouth_cr = float(np.mean(cr_channel[my1:my2, mx1:mx2]))
+            local_my1 = max(0, my1 - lower_face_y)
+            local_my2 = min(lower_gray.shape[0], my2 - lower_face_y)
+            if local_my2 > local_my1:
+                mouth_gray = lower_gray[local_my1:local_my2, mx1:mx2]
+                if mouth_gray.size > 0:
+                    mouth_sobely = cv2.Sobel(mouth_gray, cv2.CV_64F, 0, 1, ksize=3)
+                    mouth_horiz = float(np.mean(np.abs(mouth_sobely)))
+                    # When hand covers mouth: lip color is lost (same as skin) AND horizontal lip edge is missing
+                    if (mouth_cr - cheek_cr) < 1.0 and mouth_horiz < 14.0:
+                        return True, "Phát hiện bàn tay che vùng miệng"
+
+        # 4. Eye Region Iris/Pupil Contrast Verification
+        eye_r = max(5, int(eye_dist * 0.14))
+        rx, ry = int(r_eye[0] - x1), int(r_eye[1] - y1)
+        lx, ly = int(l_eye[0] - x1), int(l_eye[1] - y1)
+
+        gray_roi = cv2.cvtColor(face_roi, cv2.COLOR_BGR2GRAY)
+        r_eye_patch = gray_roi[max(0, ry - eye_r):min(roi_h, ry + eye_r), max(0, rx - eye_r):min(roi_w, rx + eye_r)]
+        l_eye_patch = gray_roi[max(0, ly - eye_r):min(roi_h, ly + eye_r), max(0, lx - eye_r):min(roi_w, lx + eye_r)]
+
+        if r_eye_patch.size > 0 and l_eye_patch.size > 0:
+            r_std = float(np.std(r_eye_patch))
+            l_std = float(np.std(l_eye_patch))
+            # Real open eyes have dark pupil & white sclera (high std dev).
+            # Hand/palm over eyes turns eye patches into uniform skin (< 8.0)
+            if r_std < 8.0 and l_std < 8.0:
+                return True, "Vùng mắt bị che khuất"
+
+        # 5. Mask / Cloth check (HSV skin ratio check)
         hsv_face = cv2.cvtColor(face_roi, cv2.COLOR_BGR2HSV)
         lower_skin = np.array([0, 20, 45], dtype=np.uint8)
         upper_skin = np.array([25, 255, 255], dtype=np.uint8)
@@ -293,13 +345,20 @@ class FaceProctorEngine:
             "backlight": (is_backlight or is_overexposed, round(mean_bg_lum - mean_face_lum, 1))
         }
 
-    def process_frame(self, frame: np.ndarray, timestamp: Optional[float] = None) -> Dict[str, Any]:
+    def process_frame(
+        self,
+        frame: np.ndarray,
+        timestamp: Optional[float] = None,
+        tracker: Optional[TwoStageViolationTracker] = None
+    ) -> Dict[str, Any]:
         """
         Executes complete pipeline on a single frame.
+        Allows using a session-specific tracker instance.
         """
         if timestamp is None:
             timestamp = time.time()
 
+        active_tracker = tracker or self.tracker
         orig_h, orig_w = frame.shape[:2]
 
         # 1. Formula-based downscale
@@ -397,8 +456,8 @@ class FaceProctorEngine:
         instant_violations["underexposure"] = quality_res["underexposure"][0]
         instant_violations["backlight"] = quality_res["backlight"][0]
 
-        # 5. Two-Stage Violation Tracker (5s Warning / 10s Penalty)
-        tracker_res = self.tracker.update(instant_violations, now=timestamp)
+        # 5. Two-Stage Violation Tracker (Warning / Penalty)
+        tracker_res = active_tracker.update(instant_violations, now=timestamp)
 
         return {
             "status": tracker_res["status"],

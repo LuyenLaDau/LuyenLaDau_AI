@@ -9,11 +9,13 @@ import base64
 import logging
 import cv2
 import numpy as np
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect, HTTPException
+from typing import Optional, Dict
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect, HTTPException, Query
 from fastapi.responses import JSONResponse
 
 from app.domains.proctor.engine import FaceProctorEngine
 from app.domains.proctor.schemas import ProctorConfigModel, ProctorAuditReport
+from app.domains.proctor.tracker import TwoStageViolationTracker
 
 logger = logging.getLogger(__name__)
 
@@ -23,8 +25,11 @@ proctor_router = APIRouter(prefix="/proctor", tags=["Interview Proctoring"])
 # Standalone Router for WebSocket
 ws_proctor_router = APIRouter(tags=["WebSocket Proctoring"])
 
-# Singleton engine instance
+# Singleton engine instance (stateless detector)
 engine: FaceProctorEngine = None
+
+# Multi-session trackers registry: session_id -> TwoStageViolationTracker
+session_trackers: Dict[str, TwoStageViolationTracker] = {}
 
 
 def get_engine() -> FaceProctorEngine:
@@ -32,6 +37,34 @@ def get_engine() -> FaceProctorEngine:
     if engine is None:
         engine = FaceProctorEngine()
     return engine
+
+
+def get_tracker(session_id: Optional[str] = None, mode: Optional[str] = None) -> TwoStageViolationTracker:
+    """
+    Returns an isolated TwoStageViolationTracker for each session_id.
+    Mode 'calibration' uses an isolated, ephemeral preview tracker that does not affect interview reports.
+    """
+    global session_trackers
+    eng = get_engine()
+
+    if mode == "calibration":
+        calib_key = f"calibration_{session_id or 'preview'}"
+        if calib_key not in session_trackers:
+            session_trackers[calib_key] = TwoStageViolationTracker(
+                warning_seconds=eng.config.warning_duration_seconds,
+                penalty_seconds=eng.config.penalty_duration_seconds,
+                penalty_rate=eng.config.penalty_rate
+            )
+        return session_trackers[calib_key]
+
+    sid = session_id or "default"
+    if sid not in session_trackers:
+        session_trackers[sid] = TwoStageViolationTracker(
+            warning_seconds=eng.config.warning_duration_seconds,
+            penalty_seconds=eng.config.penalty_duration_seconds,
+            penalty_rate=eng.config.penalty_rate
+        )
+    return session_trackers[sid]
 
 
 @proctor_router.get("/config")
@@ -46,17 +79,23 @@ def get_config():
 
 
 @proctor_router.get("/audit-report", response_model=ProctorAuditReport)
-def get_audit_report():
-    """Lấy biên bản liêm chính tổng kết của phiên phỏng vấn."""
-    eng = get_engine()
-    return eng.tracker.get_audit_report()
+def get_audit_report(session_id: Optional[str] = Query(None)):
+    """Lấy biên bản liêm chính tổng kết của phiên phỏng vấn theo session_id."""
+    tracker = get_tracker(session_id)
+    return tracker.get_audit_report()
 
 
 @proctor_router.post("/reset")
-def reset_proctor_session():
+def reset_proctor_session(session_id: Optional[str] = Query(None)):
     """Đặt lại trạng thái giám sát và điểm liêm chính cho phiên phỏng vấn mới."""
-    eng = get_engine()
-    eng.tracker.reset()
+    if session_id:
+        tracker = get_tracker(session_id)
+        tracker.reset()
+    else:
+        eng = get_engine()
+        eng.tracker.reset()
+        for tr in session_trackers.values():
+            tr.reset()
     return {
         "status": "success",
         "message": "Đã đặt lại trạng thái giám sát liêm chính thành công."
@@ -64,17 +103,25 @@ def reset_proctor_session():
 
 
 @ws_proctor_router.websocket("/ws/proctor")
-async def websocket_proctor_endpoint(websocket: WebSocket):
+async def websocket_proctor_endpoint(
+    websocket: WebSocket,
+    session_id: Optional[str] = Query(None),
+    mode: Optional[str] = Query(None)
+):
     """
     WebSocket endpoint tốc độ cao tiếp nhận khung hình camera từ React client.
-    Chấp nhận:
-      - Binary bytes: Khung hình JPEG/PNG được mã hóa trực tiếp từ HTML5 Canvas.
-      - Text string: JSON chứa ảnh Base64 hoặc lệnh {"action": "reset"}.
-    Trả về:
-      - JSON telemetry phân tích hình ảnh, trạng thái cảnh báo 2 giai đoạn và điểm liêm chính.
+    Hỗ trợ query parameters:
+      - session_id: Định danh phiên phỏng vấn cô lập.
+      - mode: 'interview' hoặc 'calibration' (căn chỉnh không phạt điểm).
     """
     await websocket.accept()
     eng = get_engine()
+    active_tracker = get_tracker(session_id, mode)
+
+    # For calibration preview connections, automatically start fresh
+    if mode == "calibration":
+        active_tracker.reset()
+
     prev_time = time.time()
     server_fps = 0.0
 
@@ -94,7 +141,7 @@ async def websocket_proctor_endpoint(websocket: WebSocket):
                     payload = json.loads(text_data)
                     action = payload.get("action")
                     if action == "reset":
-                        eng.tracker.reset()
+                        active_tracker.reset()
                         await websocket.send_text(json.dumps({
                             "type": "reset_ack",
                             "message": "Đã đặt lại trạng thái giám sát"
@@ -119,7 +166,7 @@ async def websocket_proctor_endpoint(websocket: WebSocket):
             server_fps = 0.85 * server_fps + 0.15 * (1.0 / dt)
             prev_time = now
 
-            result = eng.process_frame(frame, timestamp=now)
+            result = eng.process_frame(frame, timestamp=now, tracker=active_tracker)
             result["server_fps"] = round(server_fps, 1)
 
             await websocket.send_text(json.dumps(result))

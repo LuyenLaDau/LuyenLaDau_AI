@@ -42,6 +42,12 @@ class TwoStageViolationTracker:
         self.last_violation_time: Dict[str, float] = {}
         self.last_penalty_deduction_time: Dict[str, float] = {}
 
+        # Rule-specific warning thresholds (occlusion & no-face need fast reaction)
+        self.rule_warning_seconds: Dict[str, float] = {
+            "occlusion": 2.5,
+            "no_face": 3.0,
+        }
+
         # Integrity state
         self.integrity_score: float = 100.0
         self.total_penalties_count: int = 0
@@ -81,6 +87,7 @@ class TwoStageViolationTracker:
                     self.violation_start[rule_key] = now
                 self.last_violation_time[rule_key] = now
                 duration = now - self.violation_start[rule_key]
+                warn_threshold = self.rule_warning_seconds.get(rule_key, self.warning_seconds)
 
                 # Determine stage
                 if duration >= self.penalty_seconds:
@@ -110,7 +117,7 @@ class TwoStageViolationTracker:
                             "integrity_score_at_time": self.integrity_score
                         })
 
-                elif duration >= self.warning_seconds:
+                elif duration >= warn_threshold:
                     # Stage 1: WARNING
                     active_alerts.append({
                         "rule": rule_key,
