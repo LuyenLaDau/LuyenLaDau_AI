@@ -8,12 +8,13 @@ from app.domains.interview.router import (
     hallucination_router
 )
 from app.domains.cv.router import cv_router
+from app.domains.proctor.router import proctor_router, ws_proctor_router
 
 # FastAPI Microservice Entrypoint for AI Candidate Answer Evaluation, Mock Interview & CV Rating
 app = FastAPI(
     title="Luyện Là Đậu - AI Interview & CV Rating Microservice",
-    description="Microservice AI cho Khóa Luận Tốt Nghiệp: Groq API (Qwen 3.8 / OpenAI-compatible), RAG, BERT Score, Answer Relevance, NLI DeBERTa, CV Rating.",
-    version="2.1.0"
+    description="Microservice AI cho Khóa Luận Tốt Nghiệp: Groq API (Qwen 3.8 / OpenAI-compatible), RAG, BERT Score, Answer Relevance, NLI DeBERTa, CV Rating, Anti-Fraud Face Proctoring.",
+    version="2.2.0"
 )
 
 # CORS middleware for Java Backend / React Frontend cross-origin calls
@@ -35,6 +36,10 @@ app.include_router(hallucination_router)
 
 # 2. CV Domain
 app.include_router(cv_router)
+
+# 3. Proctoring Domain
+app.include_router(proctor_router)
+app.include_router(ws_proctor_router)
 
 
 @app.get("/")

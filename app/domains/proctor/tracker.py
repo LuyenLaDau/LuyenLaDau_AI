@@ -1,0 +1,190 @@
+"""
+Two-Stage Violation Tracker for Candidate Anti-Fraud Proctoring.
+Enforces:
+- Stage 0: 0s - 5s -> Natural gestures grace period (Normal).
+- Stage 1: 5s - 10s -> Warning stage (Box turns amber/red, clear Vietnamese alert toast).
+- Stage 2: >= 10s -> Penalty stage (-10% Integrity Score deducted, recorded in audit log).
+"""
+
+import time
+from typing import Dict, List, Tuple, Any
+
+
+VIOLATION_VIETNAMESE_MESSAGES = {
+    "head_pose": "Bạn đang quay mặt khỏi màn hình — Vui lòng nhìn thẳng vào camera",
+    "occlusion": "Phát hiện tay hoặc vật thể che khuất khuôn mặt — Vui lòng giữ rõ khuôn mặt",
+    "no_face": "Không tìm thấy khuôn mặt — Vui lòng ngồi trước camera",
+    "multiple_faces": "Phát hiện nhiều người trong khung hình — Chỉ một ứng viên được phép tham gia",
+    "out_of_bounds": "Khuôn mặt nằm sát mép hình — Vui lòng căn giữa camera",
+    "underexposure": "Ảnh bị thiếu ánh sáng — Vui lòng bật thêm đèn",
+    "backlight": "Ảnh bị ngược sáng — Vui lòng điều chỉnh nguồn sáng chiếu vào mặt",
+    "blur": "Ảnh bị mờ hoặc camera rung — Vui lòng giữ cố định camera"
+}
+
+
+class TwoStageViolationTracker:
+    def __init__(
+        self,
+        warning_seconds: float = 5.0,
+        penalty_seconds: float = 10.0,
+        penalty_rate: float = 10.0,
+        penalty_reoccurrence_seconds: float = 5.0,
+        grace_seconds: float = 0.5
+    ):
+        self.warning_seconds = warning_seconds
+        self.penalty_seconds = penalty_seconds
+        self.penalty_rate = penalty_rate
+        self.penalty_reoccurrence_seconds = penalty_reoccurrence_seconds
+        self.grace_seconds = grace_seconds
+
+        # Violation tracking timestamps
+        self.violation_start: Dict[str, float] = {}
+        self.last_violation_time: Dict[str, float] = {}
+        self.last_penalty_deduction_time: Dict[str, float] = {}
+
+        # Integrity state
+        self.integrity_score: float = 100.0
+        self.total_penalties_count: int = 0
+        self.total_warnings_count: int = 0
+
+        # Incidents history
+        self.audit_incidents: List[Dict[str, Any]] = []
+        self.session_start_time: float = time.time()
+
+    def update(
+        self,
+        instant_violations: Dict[str, bool],
+        now: float = None
+    ) -> Dict[str, Any]:
+        """
+        Updates the tracker with instant violation states from current frame.
+        Returns:
+            {
+                "status": "NORMAL" | "WARNING" | "PENALTY",
+                "active_alerts": [...],
+                "penalty_occurred": bool,
+                "penalty_deduction": float,
+                "current_integrity_score": float,
+                "total_penalties_count": int
+            }
+        """
+        if now is None:
+            now = time.time()
+
+        active_alerts = []
+        penalty_occurred_this_frame = False
+        deduction_this_frame = 0.0
+
+        for rule_key, is_violating in instant_violations.items():
+            if is_violating:
+                if rule_key not in self.violation_start:
+                    self.violation_start[rule_key] = now
+                self.last_violation_time[rule_key] = now
+                duration = now - self.violation_start[rule_key]
+
+                # Determine stage
+                if duration >= self.penalty_seconds:
+                    # Stage 2: PENALTY
+                    active_alerts.append({
+                        "rule": rule_key,
+                        "message": VIOLATION_VIETNAMESE_MESSAGES.get(rule_key, "Phát hiện vi phạm quy chế"),
+                        "stage": "penalty",
+                        "duration": round(duration, 1)
+                    })
+
+                    # Check if we should deduct score (deduct once every penalty_reoccurrence_seconds)
+                    last_deduct = self.last_penalty_deduction_time.get(rule_key, 0.0)
+                    if (now - last_deduct) >= self.penalty_reoccurrence_seconds:
+                        self.last_penalty_deduction_time[rule_key] = now
+                        self.integrity_score = max(0.0, self.integrity_score - self.penalty_rate)
+                        self.total_penalties_count += 1
+                        penalty_occurred_this_frame = True
+                        deduction_this_frame += self.penalty_rate
+
+                        self.audit_incidents.append({
+                            "timestamp": round(now - self.session_start_time, 1),
+                            "stage": "penalty",
+                            "rule": rule_key,
+                            "message": VIOLATION_VIETNAMESE_MESSAGES.get(rule_key, "Vi phạm kéo dài quá 10 giây"),
+                            "duration": round(duration, 1),
+                            "integrity_score_at_time": self.integrity_score
+                        })
+
+                elif duration >= self.warning_seconds:
+                    # Stage 1: WARNING
+                    active_alerts.append({
+                        "rule": rule_key,
+                        "message": VIOLATION_VIETNAMESE_MESSAGES.get(rule_key, "Cảnh báo vi phạm quy chế"),
+                        "stage": "warning",
+                        "duration": round(duration, 1)
+                    })
+                    # Track warning count once per episode
+                    if rule_key not in self.last_penalty_deduction_time:
+                        self.total_warnings_count += 1
+
+            else:
+                # Not currently violating: check grace period
+                last_time = self.last_violation_time.get(rule_key, 0.0)
+                if (now - last_time) > self.grace_seconds:
+                    self.violation_start.pop(rule_key, None)
+                    self.last_violation_time.pop(rule_key, None)
+                    self.last_penalty_deduction_time.pop(rule_key, None)
+
+        # Calculate overall status
+        has_penalty = any(a["stage"] == "penalty" for a in active_alerts)
+        has_warning = any(a["stage"] == "warning" for a in active_alerts)
+
+        if has_penalty:
+            status = "PENALTY"
+        elif has_warning:
+            status = "WARNING"
+        else:
+            status = "NORMAL"
+
+        return {
+            "status": status,
+            "active_alerts": active_alerts,
+            "penalty_occurred": penalty_occurred_this_frame,
+            "penalty_deduction": deduction_this_frame,
+            "current_integrity_score": round(self.integrity_score, 1),
+            "total_penalties_count": self.total_penalties_count
+        }
+
+    def get_audit_report(self) -> Dict[str, Any]:
+        """Generates the final integrity audit transcript."""
+        now = time.time()
+        duration_total = round(now - self.session_start_time, 1)
+
+        breakdown: Dict[str, int] = {}
+        for inc in self.audit_incidents:
+            rule = inc.get("rule", "unknown")
+            breakdown[rule] = breakdown.get(rule, 0) + 1
+
+        score = round(self.integrity_score, 1)
+        if score >= 90.0:
+            rating = "XUẤT SẮC"
+        elif score >= 70.0:
+            rating = "ĐẠT CHUẨN"
+        else:
+            rating = "CẦN CHÚ Ý"
+
+        return {
+            "session_duration_seconds": duration_total,
+            "total_warnings": self.total_warnings_count,
+            "total_penalties": self.total_penalties_count,
+            "final_integrity_score": score,
+            "violations_breakdown": breakdown,
+            "conduct_rating": rating,
+            "recent_incidents": self.audit_incidents[-20:]
+        }
+
+    def reset(self):
+        """Resets the tracker for a new session."""
+        self.session_start_time = time.time()
+        self.violation_start.clear()
+        self.last_violation_time.clear()
+        self.last_penalty_deduction_time.clear()
+        self.integrity_score = 100.0
+        self.total_penalties_count = 0
+        self.total_warnings_count = 0
+        self.audit_incidents.clear()
