@@ -132,32 +132,59 @@ class InterviewService:
         candidate_answer: str = "",
         job_description: Optional[str] = None,
         context_docs: Optional[List[str]] = None,
-        is_off_topic: bool = False
+        is_off_topic: bool = False,
+        phase: str = "normal",
+        remaining_seconds: Optional[int] = None
     ) -> str:
         ref_docs = "\n---\n".join(context_docs) if context_docs else ""
         ans_clean = candidate_answer.strip()
 
-        is_garbage = (
-            not ans_clean
-            or all(c in "!@#$%^&*()_+=[]{}|\\;':,.<>?/~` " for c in ans_clean)
-            or (len(ans_clean) > 10 and len(set(ans_clean.replace(" ", ""))) < 4)
-        )
+        phase_lower = (phase or "normal").lower()
 
-        if is_garbage:
+        if phase_lower == "last_question":
+            mins_display = max(1, round(remaining_seconds / 60)) if remaining_seconds else 3
             turn_instruction = (
-                f"Câu trả lời của ứng viên không có nội dung rõ ràng.\n"
-                f"Hãy lịch sự nhắc nhở ứng viên câu trả lời cần rõ ý hơn, sau đó đặt một câu hỏi KỸ THUẬT MỚI KHÁC NHAU về vị trí {target_role} (không lặp lại bất kỳ câu hỏi nào trong lịch sử bên dưới)."
+                f"LƯU Ý QUAN TRỌNG VỀ THỜI GIAN: Buổi phỏng vấn chỉ còn khoảng {mins_display} phút nữa là kết thúc.\n"
+                f"1. Trước tiên, hãy đưa ra một câu nhắc nhở/cảnh báo tự nhiên, lịch sự theo đúng phong cách Persona "
+                f"(ví dụ: 'Chỉ còn khoảng {mins_display} phút nữa thôi, tôi sẽ đưa ra câu hỏi cuối cùng để kết thúc buổi phỏng vấn hôm nay...').\n"
+                f"2. Sau đó, hãy đưa ra duy nhất MỘT CÂU HỎI KỸ THUẬT CUỐI CÙNG (mang tính tổng kết hoặc đào sâu năng lực cốt lõi "
+                f"của vị trí {target_role} cấp độ {seniority_level.upper()}) để ứng viên trả lời chốt lại buổi phỏng vấn."
             )
-        elif is_off_topic:
+        elif phase_lower == "wrap_up":
             turn_instruction = (
-                f"LƯU Ý: Câu trả lời của ứng viên có dấu hiệu lạc đề hoặc chưa tập trung vào trọng tâm câu hỏi phỏng vấn trước đó.\n"
-                f"Hãy nhận xét ngắn gọn theo đúng phong thái Persona, nhẹ nhàng hướng dẫn (steer) ứng viên quay lại trọng tâm chủ đề kỹ thuật của vị trí {target_role}, hoặc đặt một câu hỏi làm rõ cụ thể để giúp ứng viên trả lời đúng hướng."
+                f"LƯU Ý QUAN TRỌNG: Ứng viên vừa hoàn thành câu trả lời cho câu hỏi cuối cùng và buổi phỏng vấn ĐÃ KẾT THÚC.\n"
+                f"1. Hãy đưa ra 1-2 câu nhận xét ngắn gọn, sắc sảo về câu trả lời vừa rồi theo đúng phong thái Persona.\n"
+                f"2. Gửi lời cảm ơn và chào tạm biệt ứng viên, thông báo buổi phỏng vấn đã hoàn tất.\n"
+                f"TUYỆT ĐỐI KHÔNG ĐƯỢC ĐẶT THÊM BẤT KỲ CÂU HỎI NÀO NỮA."
+            )
+        elif phase_lower == "timeout":
+            turn_instruction = (
+                f"LƯU Ý QUAN TRỌNG: Thời gian dành cho buổi phỏng vấn ĐÃ HẾT (Hết giờ phỏng vấn).\n"
+                f"Hãy thông báo lịch sự rằng thời gian phỏng vấn đã kết thúc, cảm ơn ứng viên đã tham gia nỗ lực và gửi lời chào tạm biệt kết thúc buổi phỏng vấn theo đúng phong thái Persona.\n"
+                f"TUYỆT ĐỐI KHÔNG ĐƯỢC ĐẶT THÊM BẤT KỲ CÂU HỎI NÀO NỮA."
             )
         else:
-            turn_instruction = (
-                f"Ứng viên đã trả lời. Dựa trên nội dung câu trả lời, hãy đặt câu hỏi đào sâu hoặc chuyển sang chủ đề kỹ thuật mới phù hợp với vị trí {target_role} (không lặp lại bất kỳ câu hỏi nào trong lịch sử bên dưới).\n"
-                f"Nếu ứng viên đưa ra một giải pháp kỹ thuật đúng đắn khác biệt với tài liệu tham khảo, hãy ghi nhận và đào sâu về giải pháp của họ."
+            is_garbage = (
+                not ans_clean
+                or all(c in "!@#$%^&*()_+=[]{}|\\;':,.<>?/~` " for c in ans_clean)
+                or (len(ans_clean) > 10 and len(set(ans_clean.replace(" ", ""))) < 4)
             )
+
+            if is_garbage:
+                turn_instruction = (
+                    f"Câu trả lời của ứng viên không có nội dung rõ ràng.\n"
+                    f"Hãy lịch sự nhắc nhở ứng viên câu trả lời cần rõ ý hơn, sau đó đặt một câu hỏi KỸ THUẬT MỚI KHÁC NHAU về vị trí {target_role} (không lặp lại bất kỳ câu hỏi nào trong lịch sử bên dưới)."
+                )
+            elif is_off_topic:
+                turn_instruction = (
+                    f"LƯU Ý: Câu trả lời của ứng viên có dấu hiệu lạc đề hoặc chưa tập trung vào trọng tâm câu hỏi phỏng vấn trước đó.\n"
+                    f"Hãy nhận xét ngắn gọn theo đúng phong thái Persona, nhẹ nhàng hướng dẫn (steer) ứng viên quay lại trọng tâm chủ đề kỹ thuật của vị trí {target_role}, hoặc đặt một câu hỏi làm rõ cụ thể để giúp ứng viên trả lời đúng hướng."
+                )
+            else:
+                turn_instruction = (
+                    f"Ứng viên đã trả lời. Dựa trên nội dung câu trả lời, hãy đặt câu hỏi đào sâu hoặc chuyển sang chủ đề kỹ thuật mới phù hợp với vị trí {target_role} (không lặp lại bất kỳ câu hỏi nào trong lịch sử bên dưới).\n"
+                    f"Nếu ứng viên đưa ra một giải pháp kỹ thuật đúng đắn khác biệt với tài liệu tham khảo, hãy ghi nhận và đào sâu về giải pháp của họ."
+                )
 
         jd_block = f"<jd>\n{job_description}\n</jd>\n" if job_description else ""
         doc_block = f"<tai_lieu_tham_khao>\n{ref_docs}\n</tai_lieu_tham_khao>\n" if ref_docs else ""
@@ -191,6 +218,8 @@ class InterviewService:
         job_description: Optional[str] = None,
         context_docs: Optional[List[str]] = None,
         is_off_topic: bool = False,
+        phase: str = "normal",
+        remaining_seconds: Optional[int] = None,
         llm_client: Optional[Any] = None
     ) -> str:
         client = llm_client or api_llm_client
@@ -202,7 +231,9 @@ class InterviewService:
             candidate_answer=candidate_answer,
             job_description=job_description,
             context_docs=context_docs,
-            is_off_topic=is_off_topic
+            is_off_topic=is_off_topic,
+            phase=phase,
+            remaining_seconds=remaining_seconds
         )
         res = client.generate(prompt, temperature=TEMP_CHAT, max_tokens=400, repeat_penalty=REPEAT_PENALTY_CHAT)
         if res and res.strip():
@@ -232,6 +263,11 @@ class InterviewService:
                     break
             return str(clean_res)
 
+        if (phase or "").lower() == "wrap_up":
+            return "Cảm ơn câu trả lời của bạn. Buổi phỏng vấn hôm nay đến đây là kết thúc. Chúc bạn có kết quả thật tốt và hẹn gặp lại!"
+        if (phase or "").lower() == "timeout":
+            return "Thời gian phỏng vấn đã kết thúc. Cảm ơn bạn đã nỗ lực tham gia buổi phỏng vấn hôm nay!"
+
         return f"Cảm ơn câu trả lời của bạn. Bạn có thể đưa ra một ví dụ cụ thể từ dự án thực tế của bạn liên quan đến vị trí {target_role} ({seniority_level.upper()}) không?"
 
     async def generate_interview_turn_stream(
@@ -244,11 +280,13 @@ class InterviewService:
         job_description: Optional[str] = None,
         context_docs: Optional[List[str]] = None,
         is_off_topic: bool = False,
+        phase: str = "normal",
+        remaining_seconds: Optional[int] = None,
         llm_client: Optional[Any] = None
     ):
         """
         Async generator stream từng token của lượt đối thoại phỏng vấn từ Groq API.
-        Giữ nguyên 100% logic prompt bối cảnh: Persona, lịch sử, JD, tài liệu RAG, lọc rác/toxic.
+        Giữ nguyên 100% logic prompt bối cảnh: Persona, lịch sử, JD, tài liệu RAG, lọc rác/toxic, và các phase kết thúc.
         """
         client = llm_client or api_llm_client
         prompt = self._build_turn_prompt(
@@ -259,7 +297,9 @@ class InterviewService:
             candidate_answer=candidate_answer,
             job_description=job_description,
             context_docs=context_docs,
-            is_off_topic=is_off_topic
+            is_off_topic=is_off_topic,
+            phase=phase,
+            remaining_seconds=remaining_seconds
         )
 
         has_tokens = False
@@ -268,7 +308,15 @@ class InterviewService:
             yield token
 
         if not has_tokens:
-            fallback = f"Cảm ơn câu trả lời của bạn. Bạn có thể chia sẻ sâu hơn về một tình huống thực tế liên quan đến {target_role} ({seniority_level.upper()}) mà bạn đã từng xử lý không?"
+            phase_lower = (phase or "normal").lower()
+            if phase_lower == "wrap_up":
+                fallback = "Cảm ơn câu trả lời của bạn. Buổi phỏng vấn hôm nay đến đây là kết thúc. Chúc bạn có một ngày làm việc hiệu quả và hẹn gặp lại!"
+            elif phase_lower == "timeout":
+                fallback = "Thời gian phỏng vấn đã kết thúc. Cảm ơn bạn đã tham gia buổi phỏng vấn hôm nay. Bạn có thể xem kết quả đánh giá chi tiết ngay bây giờ!"
+            elif phase_lower == "last_question":
+                fallback = f"Chỉ còn khoảng 3 phút nữa thôi, tôi sẽ đưa ra câu hỏi cuối cùng: Bạn có thể tóm lược điểm mạnh nổi bật nhất của bạn đối với vị trí {target_role} ({seniority_level.upper()}) không?"
+            else:
+                fallback = f"Cảm ơn câu trả lời của bạn. Bạn có thể chia sẻ sâu hơn về một tình huống thực tế liên quan đến {target_role} ({seniority_level.upper()}) mà bạn đã từng xử lý không?"
             for word in fallback.split(" "):
                 yield word + " "
 

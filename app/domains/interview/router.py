@@ -134,7 +134,9 @@ def process_interview_turn(req: InterviewTurnRequest):
             candidate_answer=req.candidate_answer,
             job_description=req.job_description,
             context_docs=retrieved_docs,
-            is_off_topic=is_off_topic
+            is_off_topic=is_off_topic,
+            phase=req.phase or "normal",
+            remaining_seconds=req.remaining_seconds
         )
 
         return {
@@ -179,6 +181,8 @@ async def handle_interview_turn_ws(websocket: WebSocket):
             history_data = data.get("history", [])
             job_description = data.get("job_description")
             context_documents = data.get("context_documents", [])
+            phase = data.get("phase", "normal")
+            remaining_seconds = data.get("remaining_seconds")
 
             context = resolve_request_context(
                 persona=persona_val,
@@ -247,7 +251,9 @@ async def handle_interview_turn_ws(websocket: WebSocket):
                     candidate_answer=candidate_answer,
                     job_description=job_description,
                     context_docs=retrieved_docs,
-                    is_off_topic=is_off_topic
+                    is_off_topic=is_off_topic,
+                    phase=phase,
+                    remaining_seconds=remaining_seconds
                 ):
                     full_tokens.append(token)
                     await websocket.send_json({"type": "token", "content": token})
@@ -360,7 +366,9 @@ async def process_interview_turn_sse(req: InterviewTurnRequest):
                     candidate_answer=req.candidate_answer,
                     job_description=req.job_description,
                     context_docs=retrieved_docs,
-                    is_off_topic=is_off_topic
+                    is_off_topic=is_off_topic,
+                    phase=req.phase or "normal",
+                    remaining_seconds=req.remaining_seconds
                 ):
                     full_tokens.append(token)
                     chunk = json.dumps({"type": "token", "content": token}, ensure_ascii=False)

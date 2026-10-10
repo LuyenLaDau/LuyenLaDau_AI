@@ -80,6 +80,8 @@ class InterviewTurnRequest(BaseModel):
     candidate_answer: str = Field(..., description="Câu trả lời mới nhất của ứng viên")
     job_description: Optional[str] = Field(default=None, description="Mô tả công việc (JD) hoặc ngữ cảnh")
     context_documents: Optional[List[str]] = Field(default=None, description="Tài liệu tham khảo bổ sung (RAG)")
+    phase: Optional[str] = Field(default="normal", description="Giai đoạn phỏng vấn: 'normal', 'last_question', 'wrap_up', 'timeout'")
+    remaining_seconds: Optional[int] = Field(default=None, description="Số giây còn lại của buổi phỏng vấn")
 
 class InterviewTurnResponse(BaseModel):
     status: str = Field(default="success")

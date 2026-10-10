@@ -308,7 +308,7 @@ class CvGrader:
                     target_phrase=phrase,
                     annotation_type="checkmark" if len(anns) % 2 == 0 else "circle",
                     sentiment="good",
-                    comment="Số liệu đo lường định lượng rất ấn tượng!"
+                    comment="Số liệu định lượng rõ ràng, thể hiện tốt năng lực kỹ thuật."
                 ))
                 used_ids.add(b_id)
                 if len(anns) >= 2:
@@ -354,7 +354,7 @@ class CvGrader:
                         target_phrase=phrase,
                         annotation_type="circle",
                         sentiment="good" if len(anns) == 0 else "bad",
-                        comment="Cần nêu rõ số liệu tác động đo lường được." if len(anns) > 0 else "Điểm sáng trong kinh nghiệm thực tế!"
+                        comment="Cần bổ sung số liệu đo lường kết quả." if len(anns) > 0 else "Điểm sáng trong năng lực chuyên môn."
                     ))
                     used_ids.add(b_id)
                     if len(anns) >= 2:
@@ -787,43 +787,7 @@ class CvGrader:
                     if clean_l:
                         certifications_list.append(CvCertificationItem(name=clean_l))
 
-        # Fallback LLM extraction for skills and gaps if experience was not found
-        if not experience_list and not project_list:
-            llm_prompt = (
-                f"Trích xuất thông tin CV thành JSON Object gồm: name, email, phone, location, summary, skills, experience, projects, education.\n"
-                f"Văn bản CV:\n```markdown\n{raw_markdown[:4000]}\n```\n"
-            )
-            raw_llm = api_llm_client.generate(llm_prompt, temperature=TEMP_EXTRACT, max_tokens=1500, format_json=True)
-            parsed_llm = extract_json_payload(raw_llm, expected_type=dict) or {}
-            if parsed_llm.get("experience"):
-                for exp_i, exp in enumerate(parsed_llm["experience"]):
-                    b_objs = []
-                    for b_i, b_t in enumerate(exp.get("bullets", [])):
-                        b_id = f"exp-{exp_i}-b-{b_i}"
-                        b_objs.append(CvBulletItem(id=b_id, text=str(b_t).strip()))
-                        bullet_map[b_id] = str(b_t).strip()
-                    experience_list.append(CvExperienceItem(
-                        title=str(exp.get("title", "")),
-                        company=str(exp.get("company", "")),
-                        period=str(exp.get("period", "")),
-                        bullets=b_objs
-                    ))
-            if parsed_llm.get("projects"):
-                for p_i, proj in enumerate(parsed_llm["projects"]):
-                    b_objs = []
-                    for b_i, b_t in enumerate(proj.get("bullets", [])):
-                        b_id = f"proj-{p_i}-b-{b_i}"
-                        b_objs.append(CvBulletItem(id=b_id, text=str(b_t).strip()))
-                        bullet_map[b_id] = str(b_t).strip()
-                    project_list.append(CvProjectItem(
-                        title=str(proj.get("title", "")),
-                        description=str(proj.get("description", "")),
-                        stack=str(proj.get("stack", "")),
-                        bullets=b_objs
-                    ))
-            if parsed_llm.get("skills"):
-                clean_skills.extend([str(s).strip() for s in parsed_llm["skills"] if s])
-
+        # Fast skill extraction fallback if skills are insufficient for BERT matching
         if len(clean_skills) < 5:
             skill_prompt = (
                 f"Trích xuất danh sách tất cả các công nghệ, ngôn ngữ lập trình, framework, database, tool kỹ thuật xuất hiện trong CV sau.\n"
@@ -897,9 +861,9 @@ class CvGrader:
             f"   - sentiment: 'good' (khen ngợi điểm sáng, số liệu tốt, công nghệ mạnh) | 'bad' (từ ngữ sáo rỗng, sai sót, cần sửa) | 'warning' (thiếu thông tin, thiếu số đo định lượng/metrics, mốc thời gian chưa rõ)\n"
             f"   - annotation_type: 'circle' | 'underline' | 'wavy_underline' | 'strikethrough' | 'checkmark'\n"
             f"   - replacement_text: Cụm từ gợi ý thay thế nếu là strikethrough (hoặc null)\n"
-            f"   - comment: Lời nhận xét ngắn gọn kiểu giáo viên chấm bài (ví dụ: 'Cần số liệu cụ thể!', 'Rất ấn tượng!', 'Thiếu tech stack!')\n"
+            f"   - comment: Lời nhận xét ngắn gọn, thực tế, thuần tiếng Việt tự nhiên như giáo viên chấm bài (ví dụ: 'Cần bổ sung số đo định lượng (RPS, % tối ưu)', 'Điểm sáng chuyên môn thể hiện rõ năng lực', 'Cần nêu rõ công nghệ và quy trình cụ thể', 'Nên làm rõ kết quả thực tế mang lại'). TUYỆT ĐỐI KHÔNG dùng emoji hay giọng điệu robot AI.\n"
             f"6. verdict: 'Xuất sắc' | 'Khá tốt' | 'Cần cải thiện' | 'Không đạt'\n"
-            f"7. verdict_note: 1 câu kết luận tổng thể (PLAIN TEXT thuần túy, TUYỆT ĐỐI KHÔNG dùng HTML)\n\n"
+            f"7. verdict_note: 1 câu kết luận tổng thể (PLAIN TEXT thuần túy, TUYỆT ĐỐI KHÔNG dùng HTML hay emoji)\n\n"
             f"Xuất dưới dạng JSON Object duy nhất có các trường: d1_experience_context_score, d1_feedback, d2_education_score, d2_feedback, d3_project_depth_score, d3_feedback, d4_implicit_indicators_score, d4_feedback, verdict, verdict_note, annotations.\n"
         )
 
