@@ -217,3 +217,8 @@ class HallucinationResponse(BaseModel):
     contradiction: float
     hallucination_score: float
     risk_level: str
+
+
+class TTSStreamRequest(BaseModel):
+    text: str = Field(..., description="Nội dung văn bản cần phát giọng đọc")
+    persona: str = Field(default="strict_tech_lead", description="Mã Persona để chọn giọng đọc")

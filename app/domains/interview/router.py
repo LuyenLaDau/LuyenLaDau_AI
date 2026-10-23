@@ -1,6 +1,7 @@
 import json
 import logging
-from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
+import asyncio
+from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect, Response
 from fastapi.responses import StreamingResponse
 from app.common.config import settings
 from app.common.rating import resolve_rating
@@ -16,7 +17,8 @@ from app.domains.interview.schemas import (
     ScenarioBRequest, ScenarioBResponse,
     ComprehensiveEvalRequest, ComprehensiveEvalResponse,
     RAGQueryRequest, RAGQueryResponse,
-    HallucinationRequest, HallucinationResponse
+    HallucinationRequest, HallucinationResponse,
+    TTSStreamRequest
 )
 from app.domains.interview.personas import get_persona_prompt, PersonaType
 from app.domains.interview.context import resolve_request_context
@@ -86,9 +88,21 @@ def process_interview_turn(req: InterviewTurnRequest):
 
         retrieved_docs = list(req.context_documents) if req.context_documents else []
         ans_clean = req.candidate_answer.strip().lower()
-        is_meta_cmd = any(phrase in ans_clean for phrase in ["đổi câu hỏi", "chuyển câu", "qua câu", "không biết", "hi", "hello"]) or len(ans_clean) < 15
-
-        from app.common.constants import SIMILARITY_THRESHOLD_RAG, RELEVANCE_STEERING_THRESHOLD
+        SKIP_KEYWORDS = [
+            "đổi câu", "câu khác", "chuyển câu", "qua câu", "bỏ qua", "skip",
+            "không biết", "chưa biết", "chưa tìm hiểu", "chưa rõ", "pass",
+            "câu tiếp", "tiếp theo", "hỏi câu khác", "khác đi", "hỏi câu khác dùm",
+            "sang câu khác", "đổi đi", "câu mới", "next", "chuyển đi"
+        ]
+        CLARIFY_KEYWORDS = [
+            "là sao", "ý là sao", "nghĩa là gì", "nghĩa là sao", "chưa hiểu",
+            "không hiểu", "nói rõ", "giải thích", "ý anh là", "ý bạn là", "cụ thể hơn", "ý em là"
+        ]
+        from app.common.constants import TOXIC_KEYWORDS, SIMILARITY_THRESHOLD_RAG, RELEVANCE_STEERING_THRESHOLD
+        is_toxic = any(kw in ans_clean for kw in TOXIC_KEYWORDS) or any(w in ans_clean for w in ["biến", "cút", "mày", "đéo", "đm"])
+        is_skip_cmd = not is_toxic and any(phrase in ans_clean for phrase in SKIP_KEYWORDS)
+        is_clarify_cmd = not is_toxic and any(phrase in ans_clean for phrase in CLARIFY_KEYWORDS)
+        is_meta_cmd = not is_toxic and (is_skip_cmd or is_clarify_cmd or any(phrase in ans_clean for phrase in ["hi", "hello", "xin chào", "alo", "chào"]) or len(ans_clean) < 15)
         
         # 1. Tier 1: Vector Search with Adaptive Similarity Gating
         is_off_topic = False
@@ -200,9 +214,21 @@ async def handle_interview_turn_ws(websocket: WebSocket):
 
             retrieved_docs = list(context_documents) if context_documents else []
             ans_clean = str(candidate_answer).strip().lower()
-            is_meta_cmd = any(phrase in ans_clean for phrase in ["đổi câu hỏi", "chuyển câu", "qua câu", "không biết", "hi", "hello"]) or len(ans_clean) < 15
-
-            from app.common.constants import SIMILARITY_THRESHOLD_RAG, RELEVANCE_STEERING_THRESHOLD
+            SKIP_KEYWORDS = [
+                "đổi câu", "câu khác", "chuyển câu", "qua câu", "bỏ qua", "skip",
+                "không biết", "chưa biết", "chưa tìm hiểu", "chưa rõ", "pass",
+                "câu tiếp", "tiếp theo", "hỏi câu khác", "khác đi", "hỏi câu khác dùm",
+                "sang câu khác", "đổi đi", "câu mới", "next", "chuyển đi"
+            ]
+            CLARIFY_KEYWORDS = [
+                "là sao", "ý là sao", "nghĩa là gì", "nghĩa là sao", "chưa hiểu",
+                "không hiểu", "nói rõ", "giải thích", "ý anh là", "ý bạn là", "cụ thể hơn", "ý em là"
+            ]
+            from app.common.constants import TOXIC_KEYWORDS, SIMILARITY_THRESHOLD_RAG, RELEVANCE_STEERING_THRESHOLD
+            is_toxic = any(kw in ans_clean for kw in TOXIC_KEYWORDS) or any(w in ans_clean for w in ["biến", "cút", "mày", "đéo", "đm"])
+            is_skip_cmd = not is_toxic and any(phrase in ans_clean for phrase in SKIP_KEYWORDS)
+            is_clarify_cmd = not is_toxic and any(phrase in ans_clean for phrase in CLARIFY_KEYWORDS)
+            is_meta_cmd = not is_toxic and (is_skip_cmd or is_clarify_cmd or any(phrase in ans_clean for phrase in ["hi", "hello", "xin chào", "alo", "chào"]) or len(ans_clean) < 15)
 
             # 1. Tier 1: Vector Search with Adaptive Similarity Gating
             is_off_topic = False
@@ -240,8 +266,42 @@ async def handle_interview_turn_ws(websocket: WebSocket):
                 except Exception as e:
                     logger.warning(f"[WS Steering Check Warning] {e}")
 
-            # 3. Stream tokens
+            # 3. Stream tokens and synthesize audio chunks sequentially in background
+            from app.domains.interview.sentence_splitter import StreamSentenceSplitter
+            from app.domains.interview.tts_service import tts_service
+
             full_tokens = []
+            splitter = StreamSentenceSplitter()
+            sentence_index = 0
+            audio_queue: asyncio.Queue = asyncio.Queue()
+
+            async def _audio_worker():
+                while True:
+                    item = await audio_queue.get()
+                    if item is None:
+                        audio_queue.task_done()
+                        break
+                    sent_text, s_idx = item
+                    try:
+                        res = await tts_service.synthesize_sentence(sent_text, persona=context.persona_val)
+                        if res and websocket.client_state.name == "CONNECTED":
+                            await websocket.send_json({
+                                "type": "audio",
+                                "sentence_id": s_idx,
+                                "text": sent_text,
+                                "audio_base64": res["audio_base64"],
+                                "sample_rate": res["sample_rate"],
+                                "duration": res["duration"],
+                                "voice": res["voice"],
+                                "is_last_chunk": False,
+                            })
+                    except Exception as tts_err:
+                        logger.warning(f"[WS TTS Worker Warning] {tts_err}")
+                    finally:
+                        audio_queue.task_done()
+
+            audio_worker_task = asyncio.create_task(_audio_worker())
+
             try:
                 async for token in interview_service.generate_interview_turn_stream(
                     persona_prompt=context.persona_prompt,
@@ -258,6 +318,22 @@ async def handle_interview_turn_ws(websocket: WebSocket):
                     full_tokens.append(token)
                     await websocket.send_json({"type": "token", "content": token})
 
+                    # Check for completed sentence to trigger audio synthesis
+                    sentence_chunk = splitter.add_token(token)
+                    if sentence_chunk:
+                        await audio_queue.put((sentence_chunk, sentence_index))
+                        sentence_index += 1
+
+                # Flush any remaining sentence in buffer
+                remaining_clause = splitter.flush()
+                if remaining_clause:
+                    await audio_queue.put((remaining_clause, sentence_index))
+                    sentence_index += 1
+
+                # Stop worker and await completion of all audio synthesis and sending
+                await audio_queue.put(None)
+                await audio_worker_task
+
                 full_text = "".join(full_tokens).strip()
                 await websocket.send_json({
                     "type": "done",
@@ -267,9 +343,13 @@ async def handle_interview_turn_ws(websocket: WebSocket):
                 })
             except WebSocketDisconnect:
                 logger.info("[WS Client Disconnected during stream]")
+                if not audio_worker_task.done():
+                    audio_worker_task.cancel()
                 break
             except Exception as e:
                 logger.error(f"[WS Stream Error] {e}")
+                if not audio_worker_task.done():
+                    audio_worker_task.cancel()
                 await websocket.send_json({"type": "error", "message": str(e)})
 
     except WebSocketDisconnect:
@@ -546,6 +626,94 @@ def rag_query(req: RAGQueryRequest):
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Lỗi quy trình RAG: {str(e)}")
+
+
+@interview_router.get("/persona-voice-preview")
+async def get_persona_voice_preview(persona: str = "strict_tech_lead"):
+    """
+    Cung cấp audio WAV mẫu giọng đọc cho từng Persona để ứng viên nghe thử lúc chọn interviewer.
+    """
+    from app.domains.interview.tts_service import tts_service
+    wav_bytes = await tts_service.get_sample_wav_bytes(persona)
+    if not wav_bytes:
+        raise HTTPException(status_code=500, detail="Không thể tạo mẫu âm thanh giọng đọc")
+    return Response(
+        content=wav_bytes,
+        media_type="audio/wav",
+        headers={
+            "Cache-Control": "public, max-age=86400",
+            "Content-Disposition": f'inline; filename="{persona}_voice_sample.wav"',
+        }
+    )
+
+
+@interview_router.post("/tts-stream")
+async def tts_stream_endpoint(req: TTSStreamRequest):
+    """
+    Phát sinh luồng âm thanh TTS từng câu (Server-Sent Events) cho văn bản bất kỳ
+    (ví dụ: câu hỏi chào đầu, nghe lại câu hỏi phỏng vấn).
+    """
+    from app.domains.interview.sentence_splitter import StreamSentenceSplitter
+    from app.domains.interview.tts_service import tts_service
+
+    async def _event_generator():
+        splitter = StreamSentenceSplitter()
+        sentence_index = 0
+        words = req.text.split()
+        for word in words:
+            sentence_chunk = splitter.add_token(word + " ")
+            if sentence_chunk:
+                res = await tts_service.synthesize_sentence(sentence_chunk, persona=req.persona)
+                if res:
+                    chunk_payload = {
+                        "sentence_id": sentence_index,
+                        "text": sentence_chunk,
+                        "audio_base64": res["audio_base64"],
+                        "sample_rate": res["sample_rate"],
+                        "duration": res["duration"],
+                        "voice": res["voice"],
+                    }
+                    yield f"data: {json.dumps(chunk_payload, ensure_ascii=False)}\n\n"
+                    sentence_index += 1
+
+        remaining = splitter.flush()
+        if remaining:
+            res = await tts_service.synthesize_sentence(remaining, persona=req.persona)
+            if res:
+                chunk_payload = {
+                    "sentence_id": sentence_index,
+                    "text": remaining,
+                    "audio_base64": res["audio_base64"],
+                    "sample_rate": res["sample_rate"],
+                    "duration": res["duration"],
+                    "voice": res["voice"],
+                }
+                yield f"data: {json.dumps(chunk_payload, ensure_ascii=False)}\n\n"
+
+        yield f"data: [DONE]\n\n"
+
+    return StreamingResponse(_event_generator(), media_type="text/event-stream")
+
+
+@interview_router.get("/tts-audio")
+async def tts_direct_audio(text: str, persona: str = "strict_tech_lead"):
+    """
+    Trả về tệp nhị phân audio/wav trực tiếp cho một đoạn văn bản.
+    """
+    import base64
+    from app.domains.interview.tts_service import tts_service
+    res = await tts_service.synthesize_sentence(text, persona=persona)
+    if not res:
+        raise HTTPException(status_code=500, detail="Không thể tạo âm thanh giọng đọc")
+    wav_bytes = base64.b64decode(res["audio_base64"])
+    return Response(
+        content=wav_bytes,
+        media_type="audio/wav",
+        headers={
+            "Cache-Control": "public, max-age=3600",
+            "Content-Disposition": 'inline; filename="interview_tts.wav"',
+        }
+    )
 
 
 # Router for /hallucination check

@@ -9,7 +9,7 @@ class ProctorConfigModel(BaseModel):
     max_pose_angle: float = Field(30.0, description="Góc quay đầu tối đa cho phép (độ)")
     warning_duration_seconds: float = Field(5.0, description="Thời gian vi phạm liên tục trước khi cảnh báo")
     penalty_duration_seconds: float = Field(10.0, description="Thời gian vi phạm liên tục trước khi trừ điểm")
-    penalty_rate: float = Field(10.0, description="Tỉ lệ trừ điểm liêm chính cho mỗi chu kỳ vi phạm kéo dài (%)")
+    penalty_rate: float = Field(10.0, description="Tỉ lệ trừ điểm trung thực cho mỗi chu kỳ vi phạm kéo dài (%)")
     blur_threshold: float = Field(65.0, description="Ngưỡng phương sai Laplacian đánh giá mờ ảnh")
     underexposure_threshold: float = Field(48.0, description="Ngưỡng độ sáng khuôn mặt đánh giá thiếu sáng")
     overexposure_threshold: float = Field(215.0, description="Ngưỡng độ sáng khuôn mặt đánh giá thừa sáng")

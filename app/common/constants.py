@@ -13,7 +13,15 @@ TOXIC_KEYWORDS: List[str] = [
     "fuck",
     "bitch",
     "vl",
-    "vcl"
+    "vcl",
+    "biến",
+    "cút",
+    "mày",
+    "đéo biết",
+    "đíu",
+    "đếch",
+    "mẹ mày",
+    "ngu"
 ]
 
 # Evaluation weights

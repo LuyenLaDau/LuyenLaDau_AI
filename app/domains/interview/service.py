@@ -1,3 +1,4 @@
+import re
 from typing import List, Optional, Dict, Any
 from app.common.llm.client import api_llm_client
 from app.common.llm.json_parser import extract_json_payload
@@ -170,20 +171,75 @@ class InterviewService:
                 or (len(ans_clean) > 10 and len(set(ans_clean.replace(" ", ""))) < 4)
             )
 
-            if is_garbage:
+            from app.common.constants import TOXIC_KEYWORDS
+            toxic_patterns = [re.compile(rf'\b{re.escape(kw)}\b', re.IGNORECASE) for kw in TOXIC_KEYWORDS]
+            is_toxic = any(pattern.search(ans_clean) for pattern in toxic_patterns) or any(w in ans_clean.lower() for w in ["biến", "cút", "mày", "đéo", "đm"])
+
+            SKIP_KEYWORDS = [
+                "đổi câu", "câu khác", "chuyển câu", "qua câu", "bỏ qua", "skip",
+                "không biết", "chưa biết", "chưa tìm hiểu", "chưa rõ", "pass",
+                "câu tiếp", "tiếp theo", "hỏi câu khác", "khác đi", "hỏi câu khác dùm",
+                "sang câu khác", "đổi đi", "câu mới", "next", "chuyển đi"
+            ]
+            CLARIFY_KEYWORDS = [
+                "là sao", "ý là sao", "nghĩa là gì", "nghĩa là sao", "chưa hiểu",
+                "không hiểu", "nói rõ", "giải thích", "ý anh là", "ý bạn là", "cụ thể hơn", "ý em là"
+            ]
+            is_skip_request = not is_toxic and any(kw in ans_clean.lower() for kw in SKIP_KEYWORDS)
+            is_clarify_request = not is_toxic and any(kw in ans_clean.lower() for kw in CLARIFY_KEYWORDS)
+
+            # Đếm số lần ứng viên liên tiếp né tránh / nói "không biết" trong các lượt gần đây
+            candidate_turns = [
+                line.split("Candidate:", 1)[1].strip().lower()
+                for line in history_text.splitlines()
+                if line.startswith("Candidate:")
+            ]
+            recent_skips = 0
+            for rep in reversed(candidate_turns[-4:]):
+                if any(kw in rep for kw in ["không biết", "chưa biết", "bỏ qua", "skip", "pass", "đổi câu", "khác đi"]):
+                    recent_skips += 1
+                else:
+                    break
+
+            if is_toxic:
+                turn_instruction = (
+                    f"CẢNH BÁO THÁI ĐỘ NGHIÊM TRỌNG: Ứng viên vừa sử dụng ngôn từ xúc phạm, thô tục hoặc có thái độ hoàn toàn thiếu tôn trọng ('{ans_clean}').\n"
+                    f"1. BẮT BUỘC NGHIÊM KHẮC CẢNH CÁO VÀ CHỈNH ĐỐN THÁI ĐỘ theo đúng phong thái Persona: Nhắc nhở đanh thép rằng đây là buổi phỏng vấn tuyển dụng chuyên nghiệp, ngôn từ và thái độ này hoàn toàn không thể chấp nhận được và sẽ khiến ứng viên bị loại nếu tái phạm.\n"
+                    f"2. Yêu cầu ứng viên lập tức giữ thái độ nghiêm túc và BẮT BUỘC ĐẶT MỘT CÂU HỎI PHỎNG VẤN DỨT KHOÁT để kiểm tra khả năng tiếp tục buổi phỏng vấn."
+                )
+            elif is_skip_request and recent_skips >= 1:
+                turn_instruction = (
+                    f"CẢNH BÁO NÉ TRÁNH LIÊN TIẾP: Ứng viên đã liên tục nói không biết / yêu cầu bỏ qua ({recent_skips + 1} lần liên tiếp) mà không hề có nỗ lực tư duy hay giải quyết vấn đề.\n"
+                    f"1. Phản hồi nghiêm khắc và thẳng thắn theo đúng phong thái Persona: Nhắc nhở rằng phỏng vấn đánh giá cả thái độ chủ động và khả năng chịu áp lực; việc liên tục từ bỏ sẽ ảnh hưởng rất tiêu cực đến kết quả tuyển dụng.\n"
+                    f"2. Đặt một câu hỏi kỹ thuật nền tảng hơn về vị trí {target_role} và BẮT BUỘC YÊU CẦU ứng viên phải nỗ lực phân tích, không được tiếp tục né tránh."
+                )
+            elif is_skip_request:
+                turn_instruction = (
+                    f"Ứng viên có ý muốn chuyển sang câu hỏi khác hoặc chưa rõ câu hỏi trước đó (lần đầu).\n"
+                    f"1. Phản hồi ngắn gọn (1 câu), chuyên nghiệp và ghi nhận chuyển câu.\n"
+                    f"2. BẮT BUỘC đặt một CÂU HỎI KỸ THUẬT MỚI về vị trí {target_role} cấp độ {seniority_level.upper()} (không lặp lại câu hỏi cũ)."
+                )
+            elif is_clarify_request:
+                turn_instruction = (
+                    f"Ứng viên đang hỏi lại để làm rõ câu hỏi phỏng vấn trước đó ('{ans_clean}').\n"
+                    f"1. Giải thích hoặc diễn giải lại ngắn gọn, dễ hiểu (1-2 câu), có thể đưa ra gợi ý nhỏ hoặc ví dụ thực tế liên quan.\n"
+                    f"2. BẮT BUỘC nhắc lại hoặc đặt câu hỏi kỹ thuật rõ ràng để ứng viên trả lời."
+                )
+            elif is_garbage:
                 turn_instruction = (
                     f"Câu trả lời của ứng viên không có nội dung rõ ràng.\n"
-                    f"Hãy lịch sự nhắc nhở ứng viên câu trả lời cần rõ ý hơn, sau đó đặt một câu hỏi KỸ THUẬT MỚI KHÁC NHAU về vị trí {target_role} (không lặp lại bất kỳ câu hỏi nào trong lịch sử bên dưới)."
+                    f"Hãy lịch sự nhắc nhở ứng viên ngắn gọn theo tác phong chuyên nghiệp, sau đó BẮT BUỘC đặt một câu hỏi KỸ THUẬT MỚI KHÁC NHAU về vị trí {target_role} (không lặp lại bất kỳ câu hỏi nào trong lịch sử bên dưới)."
                 )
             elif is_off_topic:
                 turn_instruction = (
                     f"LƯU Ý: Câu trả lời của ứng viên có dấu hiệu lạc đề hoặc chưa tập trung vào trọng tâm câu hỏi phỏng vấn trước đó.\n"
-                    f"Hãy nhận xét ngắn gọn theo đúng phong thái Persona, nhẹ nhàng hướng dẫn (steer) ứng viên quay lại trọng tâm chủ đề kỹ thuật của vị trí {target_role}, hoặc đặt một câu hỏi làm rõ cụ thể để giúp ứng viên trả lời đúng hướng."
+                    f"1. Nhắc nhở ngắn gọn (1 câu), điềm đạm theo đúng phong thái Persona để hướng ứng viên vào chuyên môn.\n"
+                    f"2. BẮT BUỘC PHẢI TIẾP TỤC ĐẶT MỘT CÂU HỎI PHỎNG VẤN RÕ RÀNG để buổi phỏng vấn tiếp diễn. Tuyệt đối KHÔNG chỉ đưa ra lời nhận xét hoặc phàn nàn cộc lốc mà không đặt câu hỏi tiếp theo."
                 )
             else:
                 turn_instruction = (
-                    f"Ứng viên đã trả lời. Dựa trên nội dung câu trả lời, hãy đặt câu hỏi đào sâu hoặc chuyển sang chủ đề kỹ thuật mới phù hợp với vị trí {target_role} (không lặp lại bất kỳ câu hỏi nào trong lịch sử bên dưới).\n"
-                    f"Nếu ứng viên đưa ra một giải pháp kỹ thuật đúng đắn khác biệt với tài liệu tham khảo, hãy ghi nhận và đào sâu về giải pháp của họ."
+                    f"Ứng viên đã trả lời. Dựa trên nội dung câu trả lời, hãy nhận xét ngắn gọn và đặt câu hỏi đào sâu hoặc chuyển sang chủ đề kỹ thuật mới phù hợp với vị trí {target_role} (không lặp lại bất kỳ câu hỏi nào trong lịch sử bên dưới).\n"
+                    f"BẮT BUỘC: Lời thoại của bạn PHẢI LUÔN KẾT THÚC BẰNG MỘT CÂU HỎI PHỎNG VẤN RÕ RÀNG."
                 )
 
         jd_block = f"<jd>\n{job_description}\n</jd>\n" if job_description else ""
@@ -202,8 +258,11 @@ class InterviewService:
             f"{turn_instruction}\n\n"
             f"Yêu cầu đầu ra (bắt buộc):\n"
             f"- CHỈ viết LỜI THOẠI của người phỏng vấn. KHÔNG giải thích, KHÔNG phân tích, KHÔNG nhắc đến nhật ký hay hệ thống nội bộ.\n"
+            f"- BẮT BUỘC: Lời thoại của bạn PHẢI LUÔN KẾT THÚC BẰNG MỘT CÂU HỎI PHỎNG VẤN RÕ RÀNG (ngoại trừ khi chào tạm biệt kết thúc buổi phỏng vấn). Ngay cả khi cảnh cáo thái độ, vẫn phải đưa ra câu hỏi tiếp theo để phiên phỏng vấn tiếp diễn.\n"
+            f"- NGẮT NGHỈ VÀ NHẤN NHÁ: Sử dụng dấu câu chuẩn xác (dấu phẩy ',' để ngắt vế ý, dấu chấm '.' để kết thúc câu, dấu hỏi '?' cho câu hỏi). Tránh viết câu dài lê thê thiếu dấu phẩy; ngắt nhịp tự nhiên để giọng đọc có điểm nhấn, trang trọng và truyền cảm.\n"
+            f"- Thể hiện đúng phong thái và quyền uy của người phỏng vấn, giữ vững sự chuyên nghiệp và tính kỷ luật.\n"
             f"- KHÔNG bắt đầu bằng 'Tôi xin lỗi', 'Hãy bắt đầu lại', 'Scratch', hay bất kỳ nhãn nội bộ nào.\n"
-            f"- Tối đa 3-4 câu, súc tích.\n"
+            f"- Giữ câu văn trọn vẹn, súc tích (độ dài từ 2 đến 4 câu).\n"
             f"Lời thoại:"
         )
         return prompt

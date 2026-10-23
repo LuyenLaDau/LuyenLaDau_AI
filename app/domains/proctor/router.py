@@ -80,14 +80,14 @@ def get_config():
 
 @proctor_router.get("/audit-report", response_model=ProctorAuditReport)
 def get_audit_report(session_id: Optional[str] = Query(None)):
-    """Lấy biên bản liêm chính tổng kết của phiên phỏng vấn theo session_id."""
+    """Lấy biên bản trung thực tổng kết của phiên phỏng vấn theo session_id."""
     tracker = get_tracker(session_id)
     return tracker.get_audit_report()
 
 
 @proctor_router.post("/reset")
 def reset_proctor_session(session_id: Optional[str] = Query(None)):
-    """Đặt lại trạng thái giám sát và điểm liêm chính cho phiên phỏng vấn mới."""
+    """Đặt lại trạng thái giám sát và điểm trung thực cho phiên phỏng vấn mới."""
     if session_id:
         tracker = get_tracker(session_id)
         tracker.reset()
@@ -98,7 +98,7 @@ def reset_proctor_session(session_id: Optional[str] = Query(None)):
             tr.reset()
     return {
         "status": "success",
-        "message": "Đã đặt lại trạng thái giám sát liêm chính thành công."
+        "message": "Đã đặt lại trạng thái giám sát trung thực thành công."
     }
 
 
