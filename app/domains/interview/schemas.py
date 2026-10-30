@@ -82,12 +82,16 @@ class InterviewTurnRequest(BaseModel):
     context_documents: Optional[List[str]] = Field(default=None, description="Tài liệu tham khảo bổ sung (RAG)")
     phase: Optional[str] = Field(default="normal", description="Giai đoạn phỏng vấn: 'normal', 'last_question', 'wrap_up', 'timeout'")
     remaining_seconds: Optional[int] = Field(default=None, description="Số giây còn lại của buổi phỏng vấn")
+    session_id: Optional[str] = Field(default=None, description="Mã phiên phỏng vấn để duy trì Hybrid Rolling Memory")
+    rolling_summary: Optional[str] = Field(default=None, description="Bản ghi nhớ tích lũy từ các lượt trước do Cloud tóm tắt")
 
 class InterviewTurnResponse(BaseModel):
     status: str = Field(default="success")
     persona_used: str
     interviewer_reply: str = Field(..., description="Lời đáp/câu hỏi xoáy tiếp theo từ người phỏng vấn AI")
     is_followup: bool = Field(default=True, description="True nếu AI đặt câu hỏi đào sâu, False nếu chuyển chủ đề")
+    rolling_summary: Optional[str] = Field(default=None, description="Bản ghi nhớ tích lũy của phiên phỏng vấn")
+    hybrid_memory_status: Optional[dict] = Field(default=None, description="Thông số giám sát và trạng thái của Hybrid Edge-Cloud Memory")
 
 
 class InterviewFinalizeRequest(BaseModel):

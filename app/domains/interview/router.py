@@ -24,6 +24,7 @@ from app.domains.interview.personas import get_persona_prompt, PersonaType
 from app.domains.interview.context import resolve_request_context
 from app.domains.interview.service import interview_service
 from app.domains.interview.evaluator import composite_evaluator
+from app.domains.interview.memory import build_hybrid_history, rolling_memory_manager, memory_service
 
 logger = logging.getLogger(__name__)
 
@@ -68,10 +69,11 @@ def start_interview(req: InterviewStartRequest):
 
 
 @interview_router.post("/turn", response_model=InterviewTurnResponse)
-def process_interview_turn(req: InterviewTurnRequest):
+async def process_interview_turn(req: InterviewTurnRequest):
     """
     Xử lý một lượt trao đổi phỏng vấn:
     Nhận lịch sử thoại và câu trả lời mới nhất của ứng viên, sinh lời phản hồi/câu hỏi đào sâu tiếp theo.
+    Tích hợp Hybrid Edge-Cloud Rolling Memory để giữ prompt siêu nhẹ (~1,500 tokens).
     """
     try:
         context = resolve_request_context(
@@ -80,11 +82,24 @@ def process_interview_turn(req: InterviewTurnRequest):
             seniority_level=req.seniority_level
         )
 
-        history_lines = []
-        for msg in req.history:
-            sender_tag = "Interviewer" if msg.sender.lower() in ("persona", "interviewer") else "Candidate"
-            history_lines.append(f"{sender_tag}: {msg.content}")
-        history_text = "\n".join(history_lines) if history_lines else "Chưa có cuộc hội thoại trước đó."
+        session_id = str(req.session_id or "default_session").strip()
+        from app.common.llm.client import api_llm_client
+        is_hybrid = getattr(settings, "ENABLE_HYBRID_MEMORY", True) and api_llm_client.is_local
+
+        effective_summary = None
+        if is_hybrid:
+            current_summary = req.rolling_summary or rolling_memory_manager.get_summary(session_id)
+            history_text, effective_summary = build_hybrid_history(
+                history=req.history,
+                rolling_summary=current_summary,
+                recent_turns_count=getattr(settings, "HYBRID_MEMORY_RECENT_TURNS", 4)
+            )
+        else:
+            history_lines = []
+            for msg in req.history:
+                sender_tag = "Interviewer" if msg.sender.lower() in ("persona", "interviewer") else "Candidate"
+                history_lines.append(f"{sender_tag}: {msg.content}")
+            history_text = "\n".join(history_lines) if history_lines else "Chưa có cuộc hội thoại trước đó."
 
         retrieved_docs = list(req.context_documents) if req.context_documents else []
         ans_clean = req.candidate_answer.strip().lower()
@@ -122,7 +137,7 @@ def process_interview_turn(req: InterviewTurnRequest):
                 print(f"[RAG Retrieval Warning] {e}")
 
         # 2. Tier 3: Off-topic detection against the latest interviewer question
-        if not is_meta_cmd and len(ans_clean) >= 15 and history_lines:
+        if not is_meta_cmd and len(ans_clean) >= 15 and req.history:
             try:
                 # Tìm câu hỏi gần nhất của Interviewer trong lịch sử hội thoại
                 last_question = ""
@@ -150,14 +165,30 @@ def process_interview_turn(req: InterviewTurnRequest):
             context_docs=retrieved_docs,
             is_off_topic=is_off_topic,
             phase=req.phase or "normal",
-            remaining_seconds=req.remaining_seconds
+            remaining_seconds=req.remaining_seconds,
+            rolling_summary=effective_summary
         )
+
+        # Kích hoạt Async Background Task để nén các lượt cũ nếu đạt mốc >= 5
+        if is_hybrid and len(req.history) >= getattr(settings, "HYBRID_MEMORY_TRIGGER_THRESHOLD", 5):
+            asyncio.create_task(
+                rolling_memory_manager.async_update_rolling_summary(
+                    session_id=session_id,
+                    history=req.history,
+                    recent_turns_count=getattr(settings, "HYBRID_MEMORY_RECENT_TURNS", 4)
+                )
+            )
+
+        latest_summary = rolling_memory_manager.get_summary(session_id) or effective_summary or None
+        memory_metrics = rolling_memory_manager.get_session_metrics(session_id, len(req.history))
 
         return {
             "status": "success",
             "persona_used": context.persona_val,
             "interviewer_reply": interviewer_reply,
-            "is_followup": True
+            "is_followup": True,
+            "rolling_summary": latest_summary,
+            "hybrid_memory_status": memory_metrics
         }
     except Exception as e:
         print(f"[Interview Turn Error] {e}")
@@ -197,6 +228,8 @@ async def handle_interview_turn_ws(websocket: WebSocket):
             context_documents = data.get("context_documents", [])
             phase = data.get("phase", "normal")
             remaining_seconds = data.get("remaining_seconds")
+            session_id = str(data.get("session_id") or data.get("sessionId") or f"ws_{id(websocket)}").strip()
+            rolling_summary_in = data.get("rolling_summary")
 
             context = resolve_request_context(
                 persona=persona_val,
@@ -204,13 +237,31 @@ async def handle_interview_turn_ws(websocket: WebSocket):
                 seniority_level=seniority_level
             )
 
-            history_lines = []
-            for msg in history_data:
-                sender_val = msg.get("sender", "") if isinstance(msg, dict) else getattr(msg, "sender", "")
-                content_val = msg.get("content", "") if isinstance(msg, dict) else getattr(msg, "content", "")
-                sender_tag = "Interviewer" if str(sender_val).lower() in ("persona", "interviewer") else "Candidate"
-                history_lines.append(f"{sender_tag}: {content_val}")
-            history_text = "\n".join(history_lines) if history_lines else "Chưa có cuộc hội thoại trước đó."
+            from app.common.llm.client import api_llm_client
+            is_hybrid = getattr(settings, "ENABLE_HYBRID_MEMORY", True) and api_llm_client.is_local
+
+            effective_summary = None
+            if is_hybrid:
+                current_summary = rolling_summary_in or rolling_memory_manager.get_summary(session_id)
+                history_text, effective_summary = build_hybrid_history(
+                    history=history_data,
+                    rolling_summary=current_summary,
+                    recent_turns_count=getattr(settings, "HYBRID_MEMORY_RECENT_TURNS", 4)
+                )
+            else:
+                history_lines = []
+                for msg in history_data:
+                    sender_val = msg.get("sender", "") if isinstance(msg, dict) else getattr(msg, "sender", "")
+                    content_val = msg.get("content", "") if isinstance(msg, dict) else getattr(msg, "content", "")
+                    sender_tag = "Interviewer" if str(sender_val).lower() in ("persona", "interviewer") else "Candidate"
+                    history_lines.append(f"{sender_tag}: {content_val}")
+                history_text = "\n".join(history_lines) if history_lines else "Chưa có cuộc hội thoại trước đó."
+
+            logger.info(
+                f"🧠 [WS Turn Request] Session: '{session_id}' | "
+                f"History msgs: {len(history_data)} | "
+                f"Hybrid: {is_hybrid} | Has Summary: {bool(effective_summary)}"
+            )
 
             retrieved_docs = list(context_documents) if context_documents else []
             ans_clean = str(candidate_answer).strip().lower()
@@ -247,7 +298,7 @@ async def handle_interview_turn_ws(websocket: WebSocket):
                     logger.warning(f"[WS RAG Retrieval Warning] {e}")
 
             # 2. Tier 3: Off-topic detection against the latest interviewer question
-            if not is_meta_cmd and len(ans_clean) >= 15 and history_lines:
+            if not is_meta_cmd and len(ans_clean) >= 15 and history_data:
                 try:
                     last_question = ""
                     for msg in reversed(history_data):
@@ -313,7 +364,8 @@ async def handle_interview_turn_ws(websocket: WebSocket):
                     context_docs=retrieved_docs,
                     is_off_topic=is_off_topic,
                     phase=phase,
-                    remaining_seconds=remaining_seconds
+                    remaining_seconds=remaining_seconds,
+                    rolling_summary=effective_summary
                 ):
                     full_tokens.append(token)
                     await websocket.send_json({"type": "token", "content": token})
@@ -335,12 +387,26 @@ async def handle_interview_turn_ws(websocket: WebSocket):
                 await audio_worker_task
 
                 full_text = "".join(full_tokens).strip()
+                latest_summary = rolling_memory_manager.get_summary(session_id) or effective_summary or ""
+                memory_metrics = rolling_memory_manager.get_session_metrics(session_id, len(history_data))
                 await websocket.send_json({
                     "type": "done",
                     "full_text": full_text,
                     "persona_used": context.persona_val,
-                    "is_followup": True
+                    "is_followup": True,
+                    "rolling_summary": latest_summary,
+                    "hybrid_memory_status": memory_metrics
                 })
+
+                # Background Task Trigger: nén các lượt cũ (> 4 lượt) chạy ngầm hoàn toàn
+                if is_hybrid and len(history_data) >= getattr(settings, "HYBRID_MEMORY_TRIGGER_THRESHOLD", 5):
+                    asyncio.create_task(
+                        rolling_memory_manager.async_update_rolling_summary(
+                            session_id=session_id,
+                            history=history_data,
+                            recent_turns_count=getattr(settings, "HYBRID_MEMORY_RECENT_TURNS", 4)
+                        )
+                    )
             except WebSocketDisconnect:
                 logger.info("[WS Client Disconnected during stream]")
                 if not audio_worker_task.done():
@@ -391,11 +457,24 @@ async def process_interview_turn_sse(req: InterviewTurnRequest):
             seniority_level=req.seniority_level
         )
 
-        history_lines = []
-        for msg in req.history:
-            sender_tag = "Interviewer" if msg.sender.lower() in ("persona", "interviewer") else "Candidate"
-            history_lines.append(f"{sender_tag}: {msg.content}")
-        history_text = "\n".join(history_lines) if history_lines else "Chưa có cuộc hội thoại trước đó."
+        session_id = str(req.session_id or "default_sse_session").strip()
+        from app.common.llm.client import api_llm_client
+        is_hybrid = getattr(settings, "ENABLE_HYBRID_MEMORY", True) and api_llm_client.is_local
+
+        effective_summary = None
+        if is_hybrid:
+            current_summary = req.rolling_summary or rolling_memory_manager.get_summary(session_id)
+            history_text, effective_summary = build_hybrid_history(
+                history=req.history,
+                rolling_summary=current_summary,
+                recent_turns_count=getattr(settings, "HYBRID_MEMORY_RECENT_TURNS", 4)
+            )
+        else:
+            history_lines = []
+            for msg in req.history:
+                sender_tag = "Interviewer" if msg.sender.lower() in ("persona", "interviewer") else "Candidate"
+                history_lines.append(f"{sender_tag}: {msg.content}")
+            history_text = "\n".join(history_lines) if history_lines else "Chưa có cuộc hội thoại trước đó."
 
         retrieved_docs = list(req.context_documents) if req.context_documents else []
         ans_clean = req.candidate_answer.strip().lower()
@@ -418,7 +497,7 @@ async def process_interview_turn_sse(req: InterviewTurnRequest):
             except Exception as e:
                 logger.warning(f"[SSE RAG Retrieval Warning] {e}")
 
-        if not is_meta_cmd and len(ans_clean) >= 15 and history_lines:
+        if not is_meta_cmd and len(ans_clean) >= 15 and req.history:
             try:
                 last_question = ""
                 for msg in reversed(req.history):
@@ -448,20 +527,35 @@ async def process_interview_turn_sse(req: InterviewTurnRequest):
                     context_docs=retrieved_docs,
                     is_off_topic=is_off_topic,
                     phase=req.phase or "normal",
-                    remaining_seconds=req.remaining_seconds
+                    remaining_seconds=req.remaining_seconds,
+                    rolling_summary=effective_summary
                 ):
                     full_tokens.append(token)
                     chunk = json.dumps({"type": "token", "content": token}, ensure_ascii=False)
                     yield f"data: {chunk}\n\n"
 
                 full_text = "".join(full_tokens).strip()
+                latest_summary = rolling_memory_manager.get_summary(session_id) or effective_summary or ""
+                memory_metrics = rolling_memory_manager.get_session_metrics(session_id, len(req.history))
                 done_chunk = json.dumps({
                     "type": "done",
                     "full_text": full_text,
                     "persona_used": context.persona_val,
-                    "is_followup": True
+                    "is_followup": True,
+                    "rolling_summary": latest_summary,
+                    "hybrid_memory_status": memory_metrics
                 }, ensure_ascii=False)
                 yield f"data: {done_chunk}\n\n"
+
+                # Trigger background rolling summarization
+                if is_hybrid and len(req.history) >= getattr(settings, "HYBRID_MEMORY_TRIGGER_THRESHOLD", 5):
+                    asyncio.create_task(
+                        rolling_memory_manager.async_update_rolling_summary(
+                            session_id=session_id,
+                            history=req.history,
+                            recent_turns_count=getattr(settings, "HYBRID_MEMORY_RECENT_TURNS", 4)
+                        )
+                    )
             except Exception as e:
                 err_chunk = json.dumps({"type": "error", "message": str(e)}, ensure_ascii=False)
                 yield f"data: {err_chunk}\n\n"

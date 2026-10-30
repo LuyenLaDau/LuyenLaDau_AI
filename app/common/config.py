@@ -1,15 +1,41 @@
 from pydantic_settings import BaseSettings
 from typing import List, Tuple
+from app.common.constants import ACTIVE_LLM_PROVIDER, LLM_PROVIDER_LOCAL, LLM_PROVIDER_CLOUD
 
 class Settings(BaseSettings):
     ENVIRONMENT: str = "development"
     LOG_LEVEL: str = "INFO"
 
-    # AI API Configuration (Groq / OpenAI-compatible)
+    # LLM Provider: 'local' (Ollama Llama 3.2 3B) hoặc 'cloud' (Groq Qwen 3.8 27B)
+    # Tự động đồng bộ với hằng số ACTIVE_LLM_PROVIDER tại app/common/constants.py
+    LLM_PROVIDER: str = ACTIVE_LLM_PROVIDER
+    
+    # AI API Configuration (Groq / OpenAI-compatible Cloud)
     AI_API_KEY: str = ""
     AI_API_URL: str = "https://api.groq.com/openai/v1/chat/completions"
     AI_MODEL: str = "qwen/qwen3.8-27b"
     MODEL_VERSION: str = "qwen-3.8-api"
+
+    # Ollama & Local LLM Configuration (Llama 3.2 3B / Fine-tuned LoRA)
+    OLLAMA_HOST: str = "http://localhost:11434"
+    OLLAMA_MODEL_NAME: str = "llama3.2:3b"
+    BASE_MODEL_NAME: str = "meta-llama/Llama-3.2-3B-Instruct"
+    OLLAMA_NUM_CTX: int = 8192  # Cấp 8,192 tokens cho Ollama thay vì 2,048 mặc định
+
+    # Hybrid Edge-Cloud Rolling Memory Configuration
+    ENABLE_HYBRID_MEMORY: bool = True
+    HYBRID_MEMORY_RECENT_TURNS: int = 4
+    HYBRID_MEMORY_TRIGGER_THRESHOLD: int = 5
+
+
+    # Fine-Tuning LoRA Hyperparameters & Adapter Path
+    SFT_ADAPTER_PATH: str = "d:/KLTN/Code/models/sft_adapter"
+    DPO_ADAPTER_PATH: str = "d:/KLTN/Code/models/dpo_adapter"
+    LORA_R: int = 16
+    LORA_ALPHA: int = 32
+    LORA_DROPOUT: float = 0.05
+    DPO_BETA: float = 0.1
+
 
     # Vector DB / pgvector
     DATABASE_URL: str = "postgresql://postgres:password@localhost:5432/kltn_vector_db"
