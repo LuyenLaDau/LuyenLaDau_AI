@@ -1,5 +1,9 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from fastapi import HTTPException
+from app.common.config import settings
+from app.common.access import internal_access, verify_ticket, bearer_token
 from app.domains.interview.router import (
     interview_router,
     ws_router,
@@ -20,11 +24,26 @@ app = FastAPI(
 # CORS middleware for Java Backend / React Frontend cross-origin calls
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=[origin.strip() for origin in settings.CORS_ALLOWED_ORIGINS.split(",") if origin.strip()],
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def authenticate_ai(request, call_next):
+    if request.method == "OPTIONS" or request.url.path in ("/", "/docs", "/openapi.json", "/redoc"):
+        return await call_next(request)
+    try:
+        if not internal_access(request.headers):
+            media_routes = {"/mock-interview/tts-stream", "/mock-interview/tts", "/mock-interview/voice-preview", "/proctor/config"}
+            if request.url.path not in media_routes:
+                raise HTTPException(401, "Internal API authentication required")
+            request.state.ai_claims = verify_ticket(bearer_token(request.headers, request.query_params))
+    except HTTPException as error:
+        return JSONResponse({"detail": error.detail}, status_code=error.status_code)
+    return await call_next(request)
 
 # Register Domain Routers
 # 1. Interview Domain
@@ -47,7 +66,7 @@ def root_health_check():
     return {
         "status": "online",
         "service": "AI Interview & CV Rating Microservice",
-        "version": "2.1.0",
+        "version": app.version,
         "architecture": "Domain-Driven Clean Architecture (interview, cv, common)"
     }
 

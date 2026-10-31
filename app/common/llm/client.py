@@ -214,7 +214,8 @@ class ApiLlmClient:
             # Check if json keyword is present as required by OpenAI/Groq JSON mode
             if "json" not in prompt.lower():
                 messages[0]["content"] += "\nReturn output in valid JSON format."
-            payload["response_format"] = {"type": "json_object"}
+            if not any(marker in prompt.lower() for marker in ("json array", "json chỉ chứa", "json chỉ gồm")):
+                payload["response_format"] = {"type": "json_object"}
 
         try:
             response = httpx.post(self.api_url, headers=headers, json=payload, timeout=60.0)
@@ -310,7 +311,7 @@ class ApiLlmClient:
 
 class UnifiedLlmClient:
     """
-    Unified LLM Client acting as a smart router/proxy between Local (Ollama Llama) 
+    Unified LLM Client acting as a smart router/proxy between Local (Ollama Llama)
     and Cloud (Groq Qwen API) based on ACTIVE_LLM_PROVIDER constant or settings.LLM_PROVIDER.
     """
     def __init__(
@@ -328,15 +329,10 @@ class UnifiedLlmClient:
         """
         Single source of truth:
         1. Explicit self._provider override if set
-        2. const.ACTIVE_LLM_PROVIDER (nếu người dùng đổi thành LLM_PROVIDER_CLOUD trong constants.py)
-        3. settings.LLM_PROVIDER (nếu đổi trong config.py hoặc .env)
+        2. settings.LLM_PROVIDER, including the .env override.
         """
         if self._provider:
             return str(self._provider).strip().lower()
-
-        const_provider = getattr(const, "ACTIVE_LLM_PROVIDER", None)
-        if const_provider and str(const_provider).strip().lower() == LLM_PROVIDER_CLOUD:
-            return LLM_PROVIDER_CLOUD
 
         return str(getattr(settings, "LLM_PROVIDER", LLM_PROVIDER_LOCAL)).strip().lower()
 
@@ -347,6 +343,8 @@ class UnifiedLlmClient:
 
     @property
     def active_client(self) -> Any:
+        if self.active_provider not in ("local", "llama", "ollama", "cloud"):
+            raise ValueError("LLM_PROVIDER must be local or cloud")
         if self.is_local:
             return self.local_client
         return self.cloud_client
@@ -363,13 +361,17 @@ class UnifiedLlmClient:
         format_json: bool = False,
         repeat_penalty: float = REPEAT_PENALTY_DEFAULT
     ) -> str:
-        return self.active_client.generate(
+        self._check_budget(prompt, max_tokens)
+        result = self.active_client.generate(
             prompt=prompt,
             temperature=temperature,
             max_tokens=max_tokens,
             format_json=format_json,
             repeat_penalty=repeat_penalty
         )
+        if not result or not result.strip():
+            raise RuntimeError("AI service did not return a response. Please retry.")
+        return result
 
     async def stream_generate(
         self,
@@ -377,12 +379,24 @@ class UnifiedLlmClient:
         temperature: float = TEMP_CHAT,
         max_tokens: int = 512,
     ) -> AsyncGenerator[str, None]:
+        self._check_budget(prompt, max_tokens)
+        emitted = False
         async for token in self.active_client.stream_generate(
             prompt=prompt,
             temperature=temperature,
             max_tokens=max_tokens
         ):
+            emitted = emitted or bool(token)
             yield token
+        if not emitted:
+            raise RuntimeError("AI service did not return a response. Please retry.")
+
+    def _check_budget(self, prompt: str, output_tokens: int) -> None:
+        context = self.local_client.num_ctx if self.is_local else getattr(settings, "CLOUD_CONTEXT_TOKENS", 32768)
+        # UTF-8 bytes are a conservative upper bound for byte-level model tokenizers.
+        # Reject excess input rather than silently dropping an answer or claiming a fixed VRAM cost.
+        if len(prompt.encode("utf-8")) + output_tokens + 256 > context:
+            raise ValueError("Input exceeds the configured context budget. Shorten the answer/context or increase the model context setting.")
 
     def get_context_window_info(self) -> Dict[str, Any]:
         """
@@ -394,15 +408,15 @@ class UnifiedLlmClient:
                 "active_provider": "local",
                 "model": self.model,
                 "context_window": num_ctx,
-                "type": "Ollama (RTX 3050 Local)",
-                "description": f"Ollama Local Llama 3.2 3B with {num_ctx:,} tokens context"
+                "type": "Ollama",
+                "description": f"Configured local model {self.model} with {num_ctx:,} tokens context"
             }
         return {
             "active_provider": "cloud",
             "model": self.model,
-            "context_window": 131072,  # 128k
+            "context_window": getattr(settings, "CLOUD_CONTEXT_TOKENS", 32768),
             "type": "Groq Cloud API",
-            "description": "Groq Cloud API Qwen 3.8 with 128k tokens context"
+            "description": "Cloud API; context budget comes from CLOUD_CONTEXT_TOKENS"
         }
 
 

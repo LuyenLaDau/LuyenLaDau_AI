@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field
-from typing import Optional, List, Union
+from typing import Optional, List, Union, Dict, Any
 from enum import Enum
 
 class PersonaEnum(str, Enum):
@@ -57,6 +57,8 @@ class TurnMessage(BaseModel):
 
 # --- Mock Interview Session Flow ---
 class InterviewStartRequest(BaseModel):
+    previous_questions: List[str] = Field(default_factory=list, max_length=8)
+    language: str = Field(default="vi", pattern="^(vi|en)$")
     persona: Optional[Union[PersonaEnum, str]] = Field(default=PersonaEnum.STRICT_TECH_LEAD, description="Persona AI phỏng vấn")
     target_role: Optional[str] = Field(default="Backend Software Engineer", description="Vị trí ứng tuyển")
     seniority_level: Optional[SeniorityLevelEnum] = Field(default=SeniorityLevelEnum.FRESHER, description="Trình độ/Cấp độ kinh nghiệm")
@@ -73,11 +75,12 @@ class InterviewStartResponse(BaseModel):
 
 
 class InterviewTurnRequest(BaseModel):
+    language: str = Field(default="vi", pattern="^(vi|en)$")
     persona: Optional[Union[PersonaEnum, str]] = Field(default=PersonaEnum.STRICT_TECH_LEAD, description="Persona AI phỏng vấn")
     target_role: Optional[str] = Field(default="Backend Software Engineer", description="Vị trí ứng tuyển")
     seniority_level: Optional[SeniorityLevelEnum] = Field(default=SeniorityLevelEnum.FRESHER, description="Trình độ/Cấp độ kinh nghiệm")
     history: List[TurnMessage] = Field(default_factory=list, description="Lịch sử các lượt trao đổi trước đó")
-    candidate_answer: str = Field(..., description="Câu trả lời mới nhất của ứng viên")
+    candidate_answer: str = Field(..., min_length=1, max_length=6000, description="Câu trả lời mới nhất của ứng viên")
     job_description: Optional[str] = Field(default=None, description="Mô tả công việc (JD) hoặc ngữ cảnh")
     context_documents: Optional[List[str]] = Field(default=None, description="Tài liệu tham khảo bổ sung (RAG)")
     phase: Optional[str] = Field(default="normal", description="Giai đoạn phỏng vấn: 'normal', 'last_question', 'wrap_up', 'timeout'")
@@ -95,6 +98,7 @@ class InterviewTurnResponse(BaseModel):
 
 
 class InterviewFinalizeRequest(BaseModel):
+    language: str = Field(default="vi", pattern="^(vi|en)$")
     persona: Optional[Union[PersonaEnum, str]] = Field(default=PersonaEnum.STRICT_TECH_LEAD, description="Persona AI phỏng vấn")
     target_role: Optional[str] = Field(default="Backend Software Engineer", description="Vị trí ứng tuyển")
     seniority_level: Optional[SeniorityLevelEnum] = Field(default=SeniorityLevelEnum.FRESHER, description="Trình độ/Cấp độ kinh nghiệm")
@@ -224,5 +228,5 @@ class HallucinationResponse(BaseModel):
 
 
 class TTSStreamRequest(BaseModel):
-    text: str = Field(..., description="Nội dung văn bản cần phát giọng đọc")
+    text: str = Field(..., min_length=1, max_length=6000, description="Nội dung văn bản cần phát giọng đọc")
     persona: str = Field(default="strict_tech_lead", description="Mã Persona để chọn giọng đọc")

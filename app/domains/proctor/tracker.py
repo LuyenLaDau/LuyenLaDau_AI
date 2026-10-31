@@ -41,6 +41,7 @@ class TwoStageViolationTracker:
         self.violation_start: Dict[str, float] = {}
         self.last_violation_time: Dict[str, float] = {}
         self.last_penalty_deduction_time: Dict[str, float] = {}
+        self.warned_rules = set()
 
         # Rule-specific warning thresholds (occlusion & no-face need fast reaction)
         self.rule_warning_seconds: Dict[str, float] = {
@@ -56,6 +57,9 @@ class TwoStageViolationTracker:
         # Incidents history
         self.audit_incidents: List[Dict[str, Any]] = []
         self.session_start_time: float = time.time()
+        self.frames_received = 0
+        self.last_frame_at = self.session_start_time
+        self.monitoring_gap_seconds = 0.0
 
     def update(
         self,
@@ -76,6 +80,10 @@ class TwoStageViolationTracker:
         """
         if now is None:
             now = time.time()
+        if now - self.last_frame_at > 3.0:
+            self.monitoring_gap_seconds += now - self.last_frame_at
+        self.frames_received += 1
+        self.last_frame_at = now
 
         active_alerts = []
         penalty_occurred_this_frame = False
@@ -126,8 +134,9 @@ class TwoStageViolationTracker:
                         "duration": round(duration, 1)
                     })
                     # Track warning count once per episode
-                    if rule_key not in self.last_penalty_deduction_time:
+                    if rule_key not in self.warned_rules:
                         self.total_warnings_count += 1
+                        self.warned_rules.add(rule_key)
 
             else:
                 # Not currently violating: check grace period
@@ -136,6 +145,7 @@ class TwoStageViolationTracker:
                     self.violation_start.pop(rule_key, None)
                     self.last_violation_time.pop(rule_key, None)
                     self.last_penalty_deduction_time.pop(rule_key, None)
+                    self.warned_rules.discard(rule_key)
 
         # Calculate overall status
         has_penalty = any(a["stage"] == "penalty" for a in active_alerts)
@@ -177,6 +187,9 @@ class TwoStageViolationTracker:
 
         return {
             "session_duration_seconds": duration_total,
+            "monitoring_available": self.frames_received > 0,
+            "monitoring_complete": self.frames_received > 0 and now - self.last_frame_at <= 5 and self.monitoring_gap_seconds < 5,
+            "monitoring_gap_seconds": self.monitoring_gap_seconds,
             "total_warnings": self.total_warnings_count,
             "total_penalties": self.total_penalties_count,
             "final_integrity_score": score,
@@ -191,7 +204,11 @@ class TwoStageViolationTracker:
         self.violation_start.clear()
         self.last_violation_time.clear()
         self.last_penalty_deduction_time.clear()
+        self.warned_rules.clear()
         self.integrity_score = 100.0
         self.total_penalties_count = 0
         self.total_warnings_count = 0
         self.audit_incidents.clear()
+        self.frames_received = 0
+        self.last_frame_at = time.time()
+        self.monitoring_gap_seconds = 0.0

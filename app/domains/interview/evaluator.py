@@ -1,3 +1,4 @@
+from app.common.scoring import checked_score
 import re
 from typing import Dict, Any, List
 from app.common.config import Config
@@ -59,7 +60,7 @@ class CompositeEvaluator:
             persona_prompt=persona_prompt
         )
 
-        llm_score = max(0.0, min(100.0, float(llm_res.get("reasoning_score", 70.0))))
+        llm_score = checked_score(llm_res["reasoning_score"])
         strengths = llm_res.get("strengths", [])
         improvements = llm_res.get("improvements", [])
         persona_comment = llm_res.get("persona_comment", "")

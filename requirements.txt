@@ -3,6 +3,7 @@ sentence-transformers>=2.6.0
 torch>=2.1.0
 transformers>=4.40.0
 numpy>=1.26.0
+opencv-python-headless>=4.8,<5
 
 # Vector Database & Database Drivers
 psycopg2-binary>=2.9.9
@@ -26,5 +27,3 @@ soundfile>=0.12.0
 
 # Testing & Utilities
 pytest>=8.0.0
-
-

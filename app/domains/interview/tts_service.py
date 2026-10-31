@@ -4,6 +4,7 @@ import re
 import base64
 import logging
 import asyncio
+import threading
 import numpy as np
 from typing import Optional, Dict, Any
 
@@ -35,13 +36,12 @@ DEFAULT_SAMPLE_RATE = 24000
 class VieNeuTTSService:
     _instance: Optional["VieNeuTTSService"] = None
     _engine = None
-    _lock = asyncio.Lock()
+    _lock = threading.RLock()
     _sample_cache: Dict[str, bytes] = {}
 
     def __init__(self):
         self.mode = os.getenv("VIENEU_MODE", "v3nano")
         self.sample_rate = 24000 if self.mode == "v3nano" else 48000
-        self._load_engine()
 
     def _load_engine(self):
         if self._engine is None:
@@ -64,9 +64,15 @@ class VieNeuTTSService:
         if not persona:
             return DEFAULT_VOICE
         p_lower = str(persona).strip().lower()
+        if p_lower not in PERSONA_SAMPLE_GREETINGS:
+            p_lower = "strict_tech_lead"
         return PERSONA_VOICE_MAP.get(p_lower, DEFAULT_VOICE)
 
     def _synthesize_sync(self, text: str, voice: str) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            return self._synthesize_locked(text, voice)
+
+    def _synthesize_locked(self, text: str, voice: str) -> Optional[Dict[str, Any]]:
         """
         Synchronous TTS synthesis using soundfile and in-memory BytesIO.
         """
@@ -136,6 +142,8 @@ class VieNeuTTSService:
         Returns cached or synthesized WAV audio bytes for candidate voice preview.
         """
         p_lower = str(persona).strip().lower()
+        if p_lower not in PERSONA_SAMPLE_GREETINGS:
+            p_lower = "strict_tech_lead"
         if p_lower in self._sample_cache:
             return self._sample_cache[p_lower]
 
@@ -146,15 +154,10 @@ class VieNeuTTSService:
                 "Chào bạn, tôi là người phỏng vấn của bạn hôm nay."
             )
             try:
-                import soundfile as sf
-                if self._engine is None:
-                    self._load_engine()
-                if self._engine is None:
+                result = self._synthesize_sync(sample_text, voice)
+                if not result:
                     return None
-                audio_array = self._engine.infer(sample_text, voice=voice)
-                buf = io.BytesIO()
-                sf.write(buf, audio_array, samplerate=self.sample_rate, format="WAV")
-                wav = buf.getvalue()
+                wav = base64.b64decode(result["audio_base64"])
                 self._sample_cache[p_lower] = wav
                 return wav
             except Exception as e:
@@ -165,4 +168,3 @@ class VieNeuTTSService:
 
 
 tts_service = VieNeuTTSService.get_instance()
-

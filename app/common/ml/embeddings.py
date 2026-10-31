@@ -1,6 +1,5 @@
-from sentence_transformers import SentenceTransformer, util
-import torch
 from typing import List, Dict, Any
+import threading
 from app.common.config import Config
 
 class EmbeddingEngine:
@@ -14,25 +13,33 @@ class EmbeddingEngine:
     def __init__(self, model_name: str = Config.EMBEDDING_MODEL_NAME):
         self.model_name = model_name
         self._model = None
+        self._load_lock = threading.Lock()
 
     @property
     def model(self):
+        from sentence_transformers import SentenceTransformer
         if self._model is None:
-            print(f"Loading Embedding Model: {self.model_name}...")
-            self._model = SentenceTransformer(self.model_name)
-            self._model.max_seq_length = 384
+            with self._load_lock:
+                if self._model is None:
+                    print(f"Loading Embedding Model: {self.model_name}...")
+                    model = SentenceTransformer(self.model_name)
+                    model.max_seq_length = 384
+                    self._model = model
         return self._model
 
     def encode(self, sentences: List[str], convert_to_tensor: bool = True):
         return self.model.encode(sentences, convert_to_tensor=convert_to_tensor)
 
     def compute_cosine_similarity(self, text1: str, text2: str) -> float:
+        from sentence_transformers import util
         emb1 = self.encode([text1])
         emb2 = self.encode([text2])
         sim = util.cos_sim(emb1, emb2)[0][0].item()
         return max(0.0, min(1.0, float(sim)))
 
     def evaluate_scenario_a(self, candidate_answer: str, reference_answer: str) -> Dict[str, Any]:
+        from sentence_transformers import util
+        import torch
         """Scenario A: F1 / Recall / Precision semantic evaluation."""
         from app.common.rating import resolve_rating_floor_based
 
@@ -68,6 +75,7 @@ class EmbeddingEngine:
         }
 
     def evaluate_answer_relevance(self, original_question: str, hypothetical_questions: List[str]) -> Dict[str, Any]:
+        from sentence_transformers import util
         """Scenario B: Cosine Similarity between original question and hypothetical questions."""
         import numpy as np
         from app.common.rating import resolve_rating_floor_based

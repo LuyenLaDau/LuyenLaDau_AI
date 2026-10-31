@@ -5,6 +5,7 @@ and image quality checks (blur, underexposure, backlight).
 """
 
 import os
+import hashlib
 import math
 import time
 import logging
@@ -27,6 +28,7 @@ class FaceProctorEngine:
             # Look in LuyenLaDau_AI/models first
             base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(__file__))))
             candidate_paths = [
+                os.path.join(os.path.dirname(__file__), "assets", "face_detection_yunet_2023mar.onnx"),
                 os.path.join(base_dir, "models", "face_detection_yunet_2023mar.onnx"),
                 os.path.join(base_dir, "face_detection_yunet_2023mar.onnx"),
                 os.path.join(os.path.dirname(__file__), "face_detection_yunet_2023mar.onnx"),
@@ -43,6 +45,9 @@ class FaceProctorEngine:
             )
 
         self.model_path = model_path
+        with open(self.model_path, "rb") as model_file:
+            if hashlib.sha256(model_file.read()).hexdigest() != "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4":
+                raise RuntimeError("YuNet model checksum mismatch")
         self.detector = cv2.FaceDetectorYN.create(
             model=self.model_path,
             config="",

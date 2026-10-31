@@ -9,7 +9,7 @@ class Settings(BaseSettings):
     # LLM Provider: 'local' (Ollama Llama 3.2 3B) hoặc 'cloud' (Groq Qwen 3.8 27B)
     # Tự động đồng bộ với hằng số ACTIVE_LLM_PROVIDER tại app/common/constants.py
     LLM_PROVIDER: str = ACTIVE_LLM_PROVIDER
-    
+
     # AI API Configuration (Groq / OpenAI-compatible Cloud)
     AI_API_KEY: str = ""
     AI_API_URL: str = "https://api.groq.com/openai/v1/chat/completions"
@@ -26,6 +26,12 @@ class Settings(BaseSettings):
     ENABLE_HYBRID_MEMORY: bool = True
     HYBRID_MEMORY_RECENT_TURNS: int = 4
     HYBRID_MEMORY_TRIGGER_THRESHOLD: int = 5
+    MEMORY_TTL_SECONDS: int = 7200
+    MEMORY_MAX_SESSIONS: int = 1000
+    INTERNAL_API_KEY: str = ""
+    CORS_ALLOWED_ORIGINS: str = "http://localhost:5173,http://localhost:3000"
+    MAX_UPLOAD_BYTES: int = 10485760
+    CLOUD_CONTEXT_TOKENS: int = 32768
 
 
     # Fine-Tuning LoRA Hyperparameters & Adapter Path
