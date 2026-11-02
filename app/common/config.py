@@ -45,6 +45,7 @@ class Settings(BaseSettings):
 
     # Vector DB / pgvector
     DATABASE_URL: str = "postgresql://postgres:password@localhost:5432/kltn_vector_db"
+    VECTOR_SCHEMA_AUTOCREATE: bool = True
 
     # Evaluation & Retrieval Embedding Model (Multilingual 384-d)
     EMBEDDING_MODEL_NAME: str = "paraphrase-multilingual-MiniLM-L12-v2"

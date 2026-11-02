@@ -24,6 +24,8 @@ class VectorStoreManager:
             return None
 
     def initialize_db(self):
+        if not settings.VECTOR_SCHEMA_AUTOCREATE:
+            return
         from pgvector.psycopg2 import register_vector
         conn = self.get_connection()
         if not conn:

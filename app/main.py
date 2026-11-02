@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi import HTTPException
 from app.common.config import settings
+from app.common.deployment import validate_deployment
 from app.common.access import internal_access, verify_ticket, bearer_token
 from app.domains.interview.router import (
     interview_router,
@@ -15,7 +16,11 @@ from app.domains.cv.router import cv_router
 from app.domains.proctor.router import proctor_router, ws_proctor_router
 
 # FastAPI Microservice Entrypoint for AI Candidate Answer Evaluation, Mock Interview & CV Rating
+validate_deployment(settings)
 app = FastAPI(
+    docs_url=None if settings.ENVIRONMENT in {"prod", "production"} else "/docs",
+    redoc_url=None if settings.ENVIRONMENT in {"prod", "production"} else "/redoc",
+    openapi_url=None if settings.ENVIRONMENT in {"prod", "production"} else "/openapi.json",
     title="Luyện Là Đậu - AI Interview & CV Rating Microservice",
     description="Microservice AI cho Khóa Luận Tốt Nghiệp: Groq API (Qwen 3.8 / OpenAI-compatible), RAG, BERT Score, Answer Relevance, NLI DeBERTa, CV Rating, Anti-Fraud Face Proctoring.",
     version="2.2.0"
@@ -68,6 +73,18 @@ def root_health_check():
         "service": "AI Interview & CV Rating Microservice",
         "version": app.version,
         "architecture": "Domain-Driven Clean Architecture (interview, cv, common)"
+    }
+
+
+@app.get("/health/status")
+def internal_service_status():
+    from app.common.llm.client import api_llm_client
+    from app.common.ml.embeddings import embedding_engine
+    return {
+        "provider": "local" if api_llm_client.is_local else "cloud",
+        "model": api_llm_client.model,
+        "embedding_loaded": embedding_engine._model is not None,
+        "inference_tested": False,
     }
 
 
