@@ -8,6 +8,8 @@ env/
 venv/
 ENV/
 .venv
+.venv-stt/
+.venv-face/
 
 # Models & Datasets (Do not commit heavy binaries to Git)
 models/
@@ -26,3 +28,69 @@ data/raw/
 *.log
 .env
 data/
+benchmarks/stt/artifacts/
+benchmarks
+
+# Version the face benchmark source without exposing other benchmark artifacts.
+!/benchmarks/
+/benchmarks/*
+!/benchmarks/face/
+
+# Local documentation only: do not commit documents, including README files.
+*.[mM][dD]
+*.[mM][aA][rR][kK][dD][oO][wW][nN]
+*.[mM][dD][xX]
+*.[rR][sS][tT]
+*.[aA][dD][oO][cC]
+*.[tT][xX][tT]
+*.[pP][dD][fF]
+*.[dD][oO][cC]
+*.[dD][oO][cC][xX]
+*.[dD][oO][cC][mM]
+*.[rR][tT][fF]
+*.[oO][dD][tT]
+*.[pP][pP][tT]
+*.[pP][pP][tT][xX]
+*.[pP][pP][tT][mM]
+*.[oO][dD][pP]
+*.[xX][lL][sS]
+*.[xX][lL][sS][xX]
+*.[xX][lL][sS][mM]
+*.[oO][dD][sS]
+*.[tT][eE][xX]
+*.[bB][iI][bB]
+*.[dD][rR][aA][wW][iI][oO]
+
+# Text files required by dependency installation and builds are source inputs.
+!requirements*.txt
+!constraints*.txt
+!CMakeLists.txt
+
+# Ignore complete document/report folders, including HTML, CSV, JSON and images.
+[dD][oO][cC]/
+[dD][oO][cC][sS]/
+[dD][oO][cC][uU][mM][eE][nN][tT]/
+[dD][oO][cC][uU][mM][eE][nN][tT][sS]/
+[dD][oO][cC][uU][mM][eE][nN][tT][aA][tT][iI][oO][nN]/
+[rR][eE][pP][oO][rR][tT]/
+[rR][eE][pP][oO][rR][tT][sS]/
+logs/
+artifacts/
+coverage/
+htmlcov/
+test-results/
+playwright-report/
+**/benchmarks/**/runs/
+
+# Local agent notes and generated caches.
+.agent/
+.agents/
+.pytest_cache/
+.pytest-*-cache/
+.mypy_cache/
+.ruff_cache/
+.cache/
+__pycache__/
+*.py[cod]
+.venv*/
+*.log

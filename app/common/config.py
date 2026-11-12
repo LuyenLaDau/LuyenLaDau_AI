@@ -18,6 +18,12 @@ class Settings(BaseSettings):
     EMBEDDING_MODEL_NAME: str = "paraphrase-multilingual-MiniLM-L12-v2"
     NLI_MODEL_NAME_EN: str = "cross-encoder/nli-deberta-v3-base"
     HF_TOKEN: str = ""
+    INTERNAL_API_KEY: str = ""
+    STT_DEVICE: str = "auto"
+    STT_MODEL: str = "openai/whisper-small"
+    STT_MODEL_REVISION: str = "973afd24965f72e36ca33b3055d56a652f456b4d"
+    STT_AUTO_DETECT_LANGUAGE: bool = True
+    STT_FFMPEG: str = "ffmpeg"
 
     # Composite Evaluation Weights
     WEIGHT_LLM_JUDGE: float = 0.60

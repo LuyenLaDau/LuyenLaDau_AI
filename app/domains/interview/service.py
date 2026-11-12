@@ -2,6 +2,7 @@ import re
 from typing import List, Optional, Dict, Any
 from app.common.llm.client import api_llm_client
 from app.common.llm.json_parser import extract_json_payload
+from app.common.llm.benchmark_trace import traced, mark_fallback
 from app.common.constants import (
     TEMP_DETERMINISTIC,
     TEMP_JUDGE,
@@ -17,6 +18,7 @@ class InterviewService:
     Domain service for orchestrating mock interview dialogue and evaluations via Cloud LLM API.
     """
 
+    @traced("relevance")
     def generate_hypothetical_questions(self, candidate_answer: str, llm_client: Optional[Any] = None) -> List[str]:
         client = llm_client or api_llm_client
         prompt = (
@@ -83,6 +85,7 @@ class InterviewService:
             "is_fallback": True
         }
 
+    @traced("start")
     def generate_interview_start(
         self,
         persona_prompt: str,
@@ -119,6 +122,7 @@ class InterviewService:
                 "first_question": str(parsed["first_question"]).strip()
             }
 
+        mark_fallback("invalid_start_response", {"target_role": target_role})
         return {
             "greeting": f"Chào bạn, tôi rất vui được phụ trách buổi phỏng vấn vị trí {target_role} ({seniority_level.upper()}) của bạn hôm nay.",
             "first_question": f"Để bắt đầu, bạn hãy giới thiệu bản thân và tóm tắt những kinh nghiệm nổi bật nhất liên quan đến vị trí {target_role}?"
@@ -267,6 +271,7 @@ class InterviewService:
         )
         return prompt
 
+    @traced("turn")
     def generate_interview_turn(
         self,
         persona_prompt: str,
@@ -322,6 +327,7 @@ class InterviewService:
                     break
             return str(clean_res)
 
+        mark_fallback("empty_turn_response", {"phase": phase})
         if (phase or "").lower() == "wrap_up":
             return "Cảm ơn câu trả lời của bạn. Buổi phỏng vấn hôm nay đến đây là kết thúc. Chúc bạn có kết quả thật tốt và hẹn gặp lại!"
         if (phase or "").lower() == "timeout":
@@ -329,6 +335,7 @@ class InterviewService:
 
         return f"Cảm ơn câu trả lời của bạn. Bạn có thể đưa ra một ví dụ cụ thể từ dự án thực tế của bạn liên quan đến vị trí {target_role} ({seniority_level.upper()}) không?"
 
+    @traced("turn")
     async def generate_interview_turn_stream(
         self,
         persona_prompt: str,
@@ -376,9 +383,11 @@ class InterviewService:
                 fallback = f"Chỉ còn khoảng 3 phút nữa thôi, tôi sẽ đưa ra câu hỏi cuối cùng: Bạn có thể tóm lược điểm mạnh nổi bật nhất của bạn đối với vị trí {target_role} ({seniority_level.upper()}) không?"
             else:
                 fallback = f"Cảm ơn câu trả lời của bạn. Bạn có thể chia sẻ sâu hơn về một tình huống thực tế liên quan đến {target_role} ({seniority_level.upper()}) mà bạn đã từng xử lý không?"
+            mark_fallback("no_model_tokens", fallback)
             for word in fallback.split(" "):
                 yield word + " "
 
+    @traced("finalize")
     def generate_interview_finalize(
         self,
         persona_prompt: str,

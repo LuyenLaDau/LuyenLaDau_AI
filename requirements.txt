@@ -1,7 +1,7 @@
 # NLP & Evaluation Libraries
 sentence-transformers>=2.6.0
 torch>=2.1.0
-transformers>=4.40.0
+transformers>=4.44,<6
 numpy>=1.26.0
 
 # Vector Database & Database Drivers
@@ -23,6 +23,7 @@ markitdown[pdf,docx]>=0.1.0
 vieneu>=3.8.0
 sea-g2p>=0.10.0
 soundfile>=0.12.0
+scipy>=1.14
 
 # Testing & Utilities
 pytest>=8.0.0

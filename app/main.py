@@ -9,6 +9,8 @@ from app.domains.interview.router import (
 )
 from app.domains.cv.router import cv_router
 from app.domains.proctor.router import proctor_router, ws_proctor_router
+from app.domains.stt.router import router as stt_router
+from app.common.llm.benchmark_trace import InterviewTraceMiddleware
 
 # FastAPI Microservice Entrypoint for AI Candidate Answer Evaluation, Mock Interview & CV Rating
 app = FastAPI(
@@ -25,6 +27,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(InterviewTraceMiddleware)
 
 # Register Domain Routers
 # 1. Interview Domain
@@ -40,6 +43,7 @@ app.include_router(cv_router)
 # 3. Proctoring Domain
 app.include_router(proctor_router)
 app.include_router(ws_proctor_router)
+app.include_router(stt_router)
 
 
 @app.get("/")
