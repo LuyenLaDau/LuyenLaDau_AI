@@ -2,6 +2,7 @@ import json
 import uuid
 import datetime
 import re
+import logging
 from typing import Dict, Any, List, Optional
 from pydantic import BaseModel, Field
 
@@ -221,10 +222,10 @@ class CvGrader:
             return CvRateResponse(status="success", data=response_data)
 
         except Exception as e:
-            print(f"[CvGrader Error] {e}")
+            logging.getLogger(__name__).error("CV grading failed: %s", type(e).__name__)
             return CvRateResponse(
                 status="error",
-                message=f"Hệ thống AI không thể hoàn tất phân tích CV: {str(e)}"
+                message="Hệ thống AI không thể hoàn tất phân tích CV"
             )
 
     def _sanitize_feedback_text(
@@ -919,7 +920,7 @@ class CvGrader:
                         annotations=clean_anns
                     )
             except Exception as e:
-                print(f"[Stage 2 Evaluation Attempt {attempt+1} Error]: {e}")
+                logging.getLogger(__name__).warning("Stage 2 evaluation attempt %s failed: %s", attempt + 1, type(e).__name__)
 
         fallback_annotations = []
         if bullet_map:

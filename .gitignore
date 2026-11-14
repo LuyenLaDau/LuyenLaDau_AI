@@ -12,7 +12,8 @@ ENV/
 .venv-face/
 
 # Models & Datasets (Do not commit heavy binaries to Git)
-models/
+models/*
+!models/face_detection_yunet_2023mar.onnx
 checkpoints/
 data/raw/
 *.bin

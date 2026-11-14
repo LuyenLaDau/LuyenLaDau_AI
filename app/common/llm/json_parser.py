@@ -57,7 +57,7 @@ def extract_json_payload(raw_text: str, expected_type: type = dict) -> Any:
     if json_str:
         try:
             return json.loads(json_str)
-        except Exception as e:
-            print(f"[JSON Extraction Warning] Failed to parse extracted substring: {e}")
+        except Exception:
+            return None
 
     return None

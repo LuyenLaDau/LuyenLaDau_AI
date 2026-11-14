@@ -1,5 +1,8 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from app.common.config import settings
+from app.common.access import AiAccessMiddleware
 from app.domains.interview.router import (
     interview_router,
     ws_router,
@@ -16,18 +19,22 @@ from app.common.llm.benchmark_trace import InterviewTraceMiddleware
 app = FastAPI(
     title="Luyện Là Đậu - AI Interview & CV Rating Microservice",
     description="Microservice AI cho Khóa Luận Tốt Nghiệp: Groq API (Qwen 3.8 / OpenAI-compatible), RAG, BERT Score, Answer Relevance, NLI DeBERTa, CV Rating, Anti-Fraud Face Proctoring.",
-    version="2.2.0"
+    version="2.2.0",
+    docs_url=None if settings.ENVIRONMENT == "production" else "/docs",
+    redoc_url=None if settings.ENVIRONMENT == "production" else "/redoc",
+    openapi_url=None if settings.ENVIRONMENT == "production" else "/openapi.json",
 )
 
-# CORS middleware for Java Backend / React Frontend cross-origin calls
+app.add_middleware(InterviewTraceMiddleware)
+app.add_middleware(AiAccessMiddleware)
+# CORS is outermost so browser preflight requests do not require a ticket.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=[origin.strip() for origin in settings.CORS_ALLOWED_ORIGINS.split(",") if origin.strip()],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
 )
-app.add_middleware(InterviewTraceMiddleware)
 
 # Register Domain Routers
 # 1. Interview Domain
@@ -51,9 +58,50 @@ def root_health_check():
     return {
         "status": "online",
         "service": "AI Interview & CV Rating Microservice",
-        "version": "2.1.0",
+        "version": "2.2.0",
         "architecture": "Domain-Driven Clean Architecture (interview, cv, common)"
     }
+
+
+@app.get("/health/live")
+def liveness():
+    return {"status": "alive"}
+
+
+@app.get("/health/ready")
+def readiness():
+    from app.common.ml.vector_store import vector_store
+    from app.common.redis_client import get_redis
+    from pathlib import Path
+
+    project_root = Path(__file__).resolve().parents[1]
+    model_available = any(Path(path).is_file() for path in (
+        project_root / "models" / "face_detection_yunet_2023mar.onnx",
+        project_root / "face_detection_yunet_2023mar.onnx",
+        Path(__file__).resolve().parent / "domains" / "proctor" / "face_detection_yunet_2023mar.onnx",
+    ))
+    connection = vector_store.get_connection()
+    database_available = connection is not None
+    vector_available = False
+    if connection is not None:
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT to_regclass('document_embeddings')")
+                vector_available = cursor.fetchone()[0] is not None
+        except Exception:
+            vector_available = False
+        connection.close()
+    cache = get_redis()
+    try:
+        redis_available = cache is None or bool(cache.ping())
+    except Exception:
+        redis_available = False
+    if not model_available or not database_available or not vector_available or not redis_available:
+        return JSONResponse(status_code=503, content={"status": "not_ready",
+                                                     "model": model_available, "database": database_available,
+                                                     "vector_table": vector_available,
+                                                     "redis": redis_available})
+    return {"status": "ready"}
 
 
 if __name__ == "__main__":

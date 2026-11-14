@@ -1,11 +1,21 @@
 from fastapi import APIRouter, HTTPException, UploadFile, File, Form
 from typing import Optional
+from starlette.concurrency import run_in_threadpool
+import logging
 from app.common.doc_parser import doc_parser
 from app.domains.cv.schemas import CvRateResponse, CvParseResponse
 from app.domains.cv.grader import cv_grader
 
 # Router for CV evaluation and parsing
 cv_router = APIRouter(tags=["CV Analysis & Rating"])
+logger = logging.getLogger(__name__)
+
+
+async def read_cv(file: UploadFile) -> bytes:
+    content = await file.read(doc_parser.MAX_FILE_BYTES + 1)
+    if len(content) > doc_parser.MAX_FILE_BYTES:
+        raise HTTPException(status_code=413, detail="CV exceeds the 10 MiB limit")
+    return content
 
 @cv_router.post("/evaluate/cv", response_model=CvRateResponse)
 @cv_router.post("/cv/rate", response_model=CvRateResponse, include_in_schema=False)
@@ -22,16 +32,23 @@ async def evaluate_cv(
     """
     try:
         filename = file.filename or "cv_upload.pdf"
-        file_bytes = await file.read()
-        res = cv_grader.rate_cv(
+        file_bytes = await read_cv(file)
+        res = await run_in_threadpool(cv_grader.rate_cv,
             file_bytes=file_bytes,
             filename=filename,
             target_role=target_role,
             job_description=job_description
         )
         return res
+    except HTTPException:
+        raise
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Lỗi trong quá trình chấm điểm CV: {str(e)}")
+        logger.error("CV evaluation failed: %s", type(e).__name__)
+        raise HTTPException(status_code=503, detail="CV evaluation is unavailable") from e
+    finally:
+        await file.close()
 
 
 @cv_router.post("/mock-interview/parse-cv", response_model=CvParseResponse)
@@ -43,11 +60,18 @@ async def parse_cv_to_markdown(file: UploadFile = File(...)):
     """
     try:
         filename = file.filename or "upload"
-        file_bytes = await file.read()
-        markdown_text = doc_parser.parse_bytes_to_markdown(file_bytes, filename)
+        file_bytes = await read_cv(file)
+        markdown_text = await run_in_threadpool(doc_parser.parse_bytes_to_markdown, file_bytes, filename)
         return CvParseResponse(status="success", markdown_text=markdown_text)
-    except (ValueError, RuntimeError) as e:
+    except ValueError as e:
         return CvParseResponse(status="error", markdown_text=None, message=str(e))
+    except RuntimeError as e:
+        logger.warning("CV parser rejected a document: %s", type(e).__name__)
+        return CvParseResponse(status="error", markdown_text=None, message="CV cannot be parsed")
+    except HTTPException:
+        raise
     except Exception as e:
-        print(f"[Parse CV Error] {e}")
-        raise HTTPException(status_code=500, detail=f"Lỗi không xác định khi phân tích CV: {str(e)}")
+        logger.error("CV parsing failed: %s", type(e).__name__)
+        raise HTTPException(status_code=503, detail="CV parsing is unavailable") from e
+    finally:
+        await file.close()

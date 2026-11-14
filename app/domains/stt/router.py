@@ -39,7 +39,7 @@ async def transcribe(file: UploadFile = File(...), language: str = Form("vi")):
     except HTTPException:
         raise
     except Exception as exc:
-        logger.exception("Whisper transcription unavailable")
+        logger.error("Whisper transcription unavailable: %s", type(exc).__name__)
         raise HTTPException(503, "Speech transcription is unavailable; preserve your draft and retry") from exc
     finally:
         await file.close()

@@ -27,9 +27,11 @@ class NLIEngine:
         return self._model
 
     def _load_models(self):
-        print(f"Loading NLI Model: {self.model_name}...")
-        self._tokenizer = AutoTokenizer.from_pretrained(self.model_name)
-        self._model = AutoModelForSequenceClassification.from_pretrained(self.model_name)
+        print("Loading NLI model...")
+        self._tokenizer = AutoTokenizer.from_pretrained(self.model_name, revision=Config.NLI_MODEL_REVISION)
+        self._model = AutoModelForSequenceClassification.from_pretrained(
+            self.model_name, revision=Config.NLI_MODEL_REVISION, use_safetensors=True,
+        )
         self._model.eval()
 
     def evaluate_hallucination(self, premise: str, hypothesis: str) -> Dict[str, Any]:

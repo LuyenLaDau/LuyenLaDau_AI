@@ -1,0 +1,20 @@
+name: AI checks
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build production image
+        run: docker build -t luyenladau-ai:ci .
+      - name: Verify Python 3.11 startup
+        run: docker run --rm --entrypoint python luyenladau-ai:ci -c 'from app.main import app; print(app.version)'
+      - name: Run tests with production dependencies
+        run: |
+          docker run --rm --user root \
+            -v "$PWD:/workspace:ro" -w /workspace \
+            --entrypoint sh luyenladau-ai:ci \
+            -c 'python -m pip install -q --no-cache-dir pytest==8.4.2 && python -m pytest -q -p no:cacheprovider tests'

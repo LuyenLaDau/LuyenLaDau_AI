@@ -1,22 +1,37 @@
 import os
 import tempfile
-from typing import Optional
+import io
+import zipfile
+import multiprocessing
+
+
+def _convert_document(path: str, connection) -> None:
+    """Run third-party document parsing outside the API worker process."""
+    try:
+        if os.name == "posix":
+            import resource
+            resource.setrlimit(resource.RLIMIT_AS, (1024 * 1024 * 1024, 1024 * 1024 * 1024))
+            resource.setrlimit(resource.RLIMIT_CPU, (30, 30))
+        from markitdown import MarkItDown
+        result = MarkItDown().convert(path)
+        text = result.text_content or ""
+        if len(text) > 100000:
+            connection.send((False, "Extracted CV text exceeds the supported limit"))
+        else:
+            connection.send((True, text))
+    except Exception:
+        connection.send((False, "CV cannot be parsed"))
+    finally:
+        connection.close()
 
 class DocParser:
+    MAX_FILE_BYTES = 10 * 1024 * 1024
+    MAX_DOCX_UNCOMPRESSED_BYTES = 20 * 1024 * 1024
+    MAX_DOCX_ENTRIES = 1000
     """
     Wrapper around Microsoft MarkItDown for converting documents (PDF, DOCX)
     into structured Markdown text suitable for LLM consumption.
     """
-
-    def __init__(self):
-        self._md = None
-
-    @property
-    def md(self):
-        if self._md is None:
-            from markitdown import MarkItDown
-            self._md = MarkItDown()
-        return self._md
 
     def parse_bytes_to_markdown(self, file_bytes: bytes, filename: str) -> str:
         """
@@ -24,6 +39,8 @@ class DocParser:
         """
         if not file_bytes:
             raise ValueError("File content is empty. Please upload a valid PDF or DOCX file.")
+        if len(file_bytes) > self.MAX_FILE_BYTES:
+            raise ValueError("CV exceeds the 10 MiB limit")
 
         filename_lower = filename.lower()
         if not (filename_lower.endswith(".pdf") or filename_lower.endswith(".docx")):
@@ -31,14 +48,49 @@ class DocParser:
                 f"Unsupported file format: '{filename}'. Only .pdf and .docx are accepted."
             )
 
+        if filename_lower.endswith(".pdf"):
+            if not file_bytes.startswith(b"%PDF-"):
+                raise ValueError("File is not a PDF")
+        else:
+            if not zipfile.is_zipfile(io.BytesIO(file_bytes)):
+                raise ValueError("File is not a DOCX archive")
+            with zipfile.ZipFile(io.BytesIO(file_bytes)) as archive:
+                entries = archive.infolist()
+                if (len(entries) > self.MAX_DOCX_ENTRIES or
+                        sum(item.file_size for item in entries) > self.MAX_DOCX_UNCOMPRESSED_BYTES or
+                        "word/document.xml" not in archive.namelist()):
+                    raise ValueError("DOCX exceeds supported limits or is invalid")
+
         suffix = ".pdf" if filename_lower.endswith(".pdf") else ".docx"
         with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
             tmp.write(file_bytes)
             tmp_path = tmp.name
 
         try:
-            result = self.md.convert(tmp_path)
-            markdown_text = result.text_content
+            parent, child = multiprocessing.get_context("spawn").Pipe(duplex=False)
+            process = multiprocessing.get_context("spawn").Process(
+                target=_convert_document, args=(tmp_path, child), daemon=True,
+            )
+            started = False
+            try:
+                process.start()
+                started = True
+                child.close()
+                if not parent.poll(30):
+                    raise RuntimeError("CV parsing timed out")
+                try:
+                    success, markdown_text = parent.recv()
+                except EOFError as error:
+                    raise RuntimeError("CV parser exited unexpectedly") from error
+                if not success:
+                    raise RuntimeError(markdown_text)
+            finally:
+                if started:
+                    if process.is_alive():
+                        process.terminate()
+                    process.join(timeout=2)
+                parent.close()
+                child.close()
 
             if not markdown_text or not markdown_text.strip():
                 raise RuntimeError(
@@ -50,7 +102,7 @@ class DocParser:
         except (ValueError, RuntimeError):
             raise
         except Exception as e:
-            raise RuntimeError(f"Failed to parse document '{filename}': {str(e)}")
+            raise RuntimeError("CV parsing failed") from e
         finally:
             try:
                 os.unlink(tmp_path)
@@ -58,5 +110,5 @@ class DocParser:
                 pass
 
 
-# Singleton instance for reuse across requests
+# Stateless parser shared across requests.
 doc_parser = DocParser()

@@ -67,6 +67,6 @@ def get_persona_prompt(persona: str) -> str:
 
     prompt = PERSONA_PROMPTS.get(p_lower)
     if prompt is None:
-        print(f"[persona] unknown code '{persona}', falling back to STRICT_TECH_LEAD")
+        print("[persona] unknown code, falling back to STRICT_TECH_LEAD")
         prompt = PERSONA_PROMPTS[PersonaType.STRICT_TECH_LEAD]
     return prompt

@@ -51,7 +51,7 @@ class VieNeuTTSService:
                 self._engine = Vieneu(mode=self.mode)
                 logger.info("[VieNeuTTS] Engine initialized successfully.")
             except Exception as e:
-                logger.error(f"[VieNeuTTS] Failed to initialize engine: {e}")
+                logger.error("[VieNeuTTS] Failed to initialize engine: %s", type(e).__name__)
                 self._engine = None
 
     @classmethod
@@ -121,7 +121,7 @@ class VieNeuTTSService:
                 "voice": voice,
             }
         except Exception as e:
-            logger.error(f"[VieNeuTTS Synthesis Error] text='{clean_text[:40]}...': {e}")
+            logger.error("[VieNeuTTS Synthesis Error] %s", type(e).__name__)
             return None
 
     async def synthesize_sentence(self, text: str, persona: Optional[str] = None) -> Optional[Dict[str, Any]]:
@@ -129,13 +129,16 @@ class VieNeuTTSService:
         Non-blocking async wrapper to synthesize a sentence in a background threadpool.
         """
         voice = self.resolve_voice(persona)
-        return await asyncio.to_thread(self._synthesize_sync, text, voice)
+        async with self._lock:
+            return await asyncio.to_thread(self._synthesize_sync, text, voice)
 
     async def get_sample_wav_bytes(self, persona: str) -> Optional[bytes]:
         """
         Returns cached or synthesized WAV audio bytes for candidate voice preview.
         """
         p_lower = str(persona).strip().lower()
+        if p_lower not in PERSONA_VOICE_MAP:
+            p_lower = "strict_tech_lead"
         if p_lower in self._sample_cache:
             return self._sample_cache[p_lower]
 
@@ -158,10 +161,11 @@ class VieNeuTTSService:
                 self._sample_cache[p_lower] = wav
                 return wav
             except Exception as e:
-                logger.error(f"[VieNeuTTS Sample Error] {e}")
+                logger.error("[VieNeuTTS Sample Error] %s", type(e).__name__)
                 return None
 
-        return await asyncio.to_thread(_generate)
+        async with self._lock:
+            return await asyncio.to_thread(_generate)
 
 
 tts_service = VieNeuTTSService.get_instance()

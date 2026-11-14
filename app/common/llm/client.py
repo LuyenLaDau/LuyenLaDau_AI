@@ -123,13 +123,13 @@ class ApiLlmClient:
                     choices = data.get("choices", [])
                     if choices and len(choices) > 0:
                         return choices[0].get("message", {}).get("content", "").strip()
-                logger.error(f"[ApiLlmClient Error] Retry HTTP {retry_resp.status_code}: {retry_resp.text}")
+                logger.error("[ApiLlmClient Error] Retry HTTP %s", retry_resp.status_code)
                 return ""
             else:
-                logger.error(f"[ApiLlmClient Error] HTTP status {response.status_code}: {response.text}")
+                logger.error("[ApiLlmClient Error] HTTP status %s", response.status_code)
                 return ""
         except Exception as e:
-            logger.error(f"[ApiLlmClient Exception] {e}")
+            logger.error("[ApiLlmClient Exception] %s", type(e).__name__)
             return ""
 
     async def stream_generate(
@@ -171,8 +171,7 @@ class ApiLlmClient:
                     observed_status = response.status_code
                     if response.status_code != 200:
                         observed_error = f"HTTP {response.status_code}"
-                        error_body = await response.aread()
-                        logger.error(f"[ApiLlmClient Stream Error] HTTP {response.status_code}: {error_body.decode('utf-8', errors='ignore')}")
+                        logger.error("[ApiLlmClient Stream Error] HTTP %s", response.status_code)
                         return
 
                     async for line in response.aiter_lines():
@@ -201,7 +200,7 @@ class ApiLlmClient:
                                 continue
         except Exception as e:
             observed_error = type(e).__name__
-            logger.error(f"[ApiLlmClient Stream Exception] {e}")
+            logger.error("[ApiLlmClient Stream Exception] %s", type(e).__name__)
         except BaseException as e:
             observed_error = type(e).__name__
             raise

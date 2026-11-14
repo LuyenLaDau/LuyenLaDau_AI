@@ -1,8 +1,11 @@
 import psycopg2
 import psycopg2.extras
+import logging
 from pgvector.psycopg2 import register_vector
 from typing import List, Dict, Any
 from app.common.config import settings
+
+logger = logging.getLogger(__name__)
 
 class VectorStoreManager:
     """
@@ -14,14 +17,14 @@ class VectorStoreManager:
 
     def get_connection(self):
         try:
-            conn = psycopg2.connect(self.connection_url)
+            conn = psycopg2.connect(self.connection_url, connect_timeout=2)
             try:
                 register_vector(conn)
             except Exception:
                 pass
             return conn
         except Exception as e:
-            print(f"[VectorStore Connection Warning] Unable to connect to PostgreSQL pgvector: {e}")
+            logger.warning("Cannot connect to pgvector: %s", type(e).__name__)
             return None
 
     def initialize_db(self):
@@ -52,7 +55,7 @@ class VectorStoreManager:
                 """)
                 conn.commit()
             except Exception as e:
-                print(f"[VectorStore Index Notice] HNSW index creation skipped or existing: {e}")
+                logger.warning("HNSW index creation skipped: %s", type(e).__name__)
         conn.close()
 
     def insert_documents(self, contents: List[str], embeddings: List[List[float]], metadatas: List[Dict[str, Any]] = None, batch_size: int = 200):
@@ -135,7 +138,7 @@ class VectorStoreManager:
                         "similarity": similarity
                     })
         except Exception as e:
-            print(f"[VectorStore Query Error] {e}")
+            logger.error("Vector search failed: %s", type(e).__name__)
         finally:
             conn.close()
 

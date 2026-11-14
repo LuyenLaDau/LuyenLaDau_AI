@@ -1,7 +1,7 @@
 import json
 import logging
 import asyncio
-from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect, Response
+from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect, Response, Query
 from fastapi.responses import StreamingResponse
 from app.common.config import settings
 from app.common.rating import resolve_rating
@@ -63,8 +63,8 @@ def start_interview(req: InterviewStartRequest):
             "first_question": res["first_question"]
         }
     except Exception as e:
-        print(f"[Start Interview Error] {e}")
-        raise HTTPException(status_code=500, detail=f"Lỗi khởi tạo phỏng vấn: {str(e)}")
+        logger.error("Start interview failed: %s", type(e).__name__)
+        raise HTTPException(status_code=503, detail="Không thể khởi tạo phỏng vấn") from e
 
 
 @interview_router.post("/turn", response_model=InterviewTurnResponse)
@@ -119,7 +119,7 @@ def process_interview_turn(req: InterviewTurnRequest):
                     ]
                     retrieved_docs.extend(gated_docs)
             except Exception as e:
-                print(f"[RAG Retrieval Warning] {e}")
+                logger.warning("RAG retrieval failed: %s", type(e).__name__)
 
         # 2. Tier 3: Off-topic detection against the latest interviewer question
         if not is_meta_cmd and len(ans_clean) >= 15 and history_lines:
@@ -138,7 +138,7 @@ def process_interview_turn(req: InterviewTurnRequest):
                         if relevance_score < RELEVANCE_STEERING_THRESHOLD:
                             is_off_topic = True
             except Exception as e:
-                print(f"[Steering Check Warning] {e}")
+                logger.warning("Steering check failed: %s", type(e).__name__)
 
         interviewer_reply = interview_service.generate_interview_turn(
             persona_prompt=context.persona_prompt,
@@ -160,8 +160,8 @@ def process_interview_turn(req: InterviewTurnRequest):
             "is_followup": True
         }
     except Exception as e:
-        print(f"[Interview Turn Error] {e}")
-        raise HTTPException(status_code=500, detail=f"Lỗi xử lý lượt phỏng vấn: {str(e)}")
+        logger.error("Interview turn failed: %s", type(e).__name__)
+        raise HTTPException(status_code=503, detail="Không thể xử lý lượt phỏng vấn") from e
 
 
 async def handle_interview_turn_ws(websocket: WebSocket):
@@ -172,11 +172,15 @@ async def handle_interview_turn_ws(websocket: WebSocket):
     try:
         while True:
             try:
-                data = await websocket.receive_json()
+                raw_data = await websocket.receive_text()
+                if len(raw_data) > 1024 * 1024:
+                    await websocket.close(code=1009)
+                    break
+                data = json.loads(raw_data)
             except WebSocketDisconnect:
                 break
             except Exception as e:
-                logger.info(f"[WS receive error/disconnect] {e}")
+                logger.info("WebSocket receive failed: %s", type(e).__name__)
                 break
 
             if not isinstance(data, dict):
@@ -244,7 +248,7 @@ async def handle_interview_turn_ws(websocket: WebSocket):
                         ]
                         retrieved_docs.extend(gated_docs)
                 except Exception as e:
-                    logger.warning(f"[WS RAG Retrieval Warning] {e}")
+                    logger.warning("WebSocket RAG retrieval failed: %s", type(e).__name__)
 
             # 2. Tier 3: Off-topic detection against the latest interviewer question
             if not is_meta_cmd and len(ans_clean) >= 15 and history_lines:
@@ -264,7 +268,7 @@ async def handle_interview_turn_ws(websocket: WebSocket):
                             if relevance_score < RELEVANCE_STEERING_THRESHOLD:
                                 is_off_topic = True
                 except Exception as e:
-                    logger.warning(f"[WS Steering Check Warning] {e}")
+                    logger.warning("WebSocket steering check failed: %s", type(e).__name__)
 
             # 3. Stream tokens and synthesize audio chunks sequentially in background
             from app.domains.interview.sentence_splitter import StreamSentenceSplitter
@@ -296,7 +300,7 @@ async def handle_interview_turn_ws(websocket: WebSocket):
                                 "is_last_chunk": False,
                             })
                     except Exception as tts_err:
-                        logger.warning(f"[WS TTS Worker Warning] {tts_err}")
+                        logger.warning("WebSocket TTS worker failed: %s", type(tts_err).__name__)
                     finally:
                         audio_queue.task_done()
 
@@ -347,15 +351,15 @@ async def handle_interview_turn_ws(websocket: WebSocket):
                     audio_worker_task.cancel()
                 break
             except Exception as e:
-                logger.error(f"[WS Stream Error] {e}")
+                logger.error("WebSocket interview stream failed: %s", type(e).__name__)
                 if not audio_worker_task.done():
                     audio_worker_task.cancel()
-                await websocket.send_json({"type": "error", "message": str(e)})
+                await websocket.send_json({"type": "error", "message": "Không thể tạo phản hồi"})
 
     except WebSocketDisconnect:
         logger.info("[WebSocket client disconnected cleanly]")
     except Exception as e:
-        logger.error(f"[WebSocket unexpected exception] {e}")
+        logger.error("WebSocket interview failed: %s", type(e).__name__)
     finally:
         try:
             await websocket.close()
@@ -416,7 +420,7 @@ async def process_interview_turn_sse(req: InterviewTurnRequest):
                     ]
                     retrieved_docs.extend(gated_docs)
             except Exception as e:
-                logger.warning(f"[SSE RAG Retrieval Warning] {e}")
+                logger.warning("SSE RAG retrieval failed: %s", type(e).__name__)
 
         if not is_meta_cmd and len(ans_clean) >= 15 and history_lines:
             try:
@@ -433,7 +437,7 @@ async def process_interview_turn_sse(req: InterviewTurnRequest):
                         if relevance_score < RELEVANCE_STEERING_THRESHOLD:
                             is_off_topic = True
             except Exception as e:
-                logger.warning(f"[SSE Steering Check Warning] {e}")
+                logger.warning("SSE steering check failed: %s", type(e).__name__)
 
         async def sse_event_stream():
             full_tokens = []
@@ -463,13 +467,14 @@ async def process_interview_turn_sse(req: InterviewTurnRequest):
                 }, ensure_ascii=False)
                 yield f"data: {done_chunk}\n\n"
             except Exception as e:
-                err_chunk = json.dumps({"type": "error", "message": str(e)}, ensure_ascii=False)
+                logger.error("SSE interview stream failed: %s", type(e).__name__)
+                err_chunk = json.dumps({"type": "error", "message": "Không thể tạo phản hồi"}, ensure_ascii=False)
                 yield f"data: {err_chunk}\n\n"
 
         return StreamingResponse(sse_event_stream(), media_type="text/event-stream")
     except Exception as e:
-        logger.error(f"[SSE Turn Stream Error] {e}")
-        raise HTTPException(status_code=500, detail=f"Lỗi khởi tạo luồng stream: {str(e)}")
+        logger.error("SSE turn setup failed: %s", type(e).__name__)
+        raise HTTPException(status_code=503, detail="Không thể khởi tạo luồng stream") from e
 
 
 @interview_router.post("/finalize-feedback", response_model=InterviewFinalizeResponse)
@@ -520,8 +525,8 @@ def finalize_interview_feedback(req: InterviewFinalizeRequest):
             )
         }
     except Exception as e:
-        print(f"[Finalize Feedback Error] {e}")
-        raise HTTPException(status_code=500, detail=f"Lỗi tổng kết phỏng vấn: {str(e)}")
+        logger.error("Finalize feedback failed: %s", type(e).__name__)
+        raise HTTPException(status_code=503, detail="Không thể tổng kết phỏng vấn") from e
 
 
 # Router for /evaluate candidate answers
@@ -537,7 +542,8 @@ def evaluate_scenario_a(req: ScenarioARequest):
         res = embedding_engine.evaluate_scenario_a(req.candidate_answer, req.reference_answer)
         return res
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Lỗi đánh giá Kịch bản A: {str(e)}")
+        logger.error("Scenario A failed: %s", type(e).__name__)
+        raise HTTPException(status_code=503, detail="Không thể đánh giá câu trả lời") from e
 
 
 @evaluate_answer_router.post("/second-scenario", response_model=ScenarioBResponse)
@@ -556,7 +562,8 @@ def evaluate_scenario_b(req: ScenarioBRequest):
             "rating": res["rating"]
         }
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Lỗi đánh giá Kịch bản B: {str(e)}")
+        logger.error("Scenario B failed: %s", type(e).__name__)
+        raise HTTPException(status_code=503, detail="Không thể đánh giá câu trả lời") from e
 
 
 @evaluate_answer_router.post("/comprehensive", response_model=ComprehensiveEvalResponse)
@@ -569,7 +576,8 @@ def evaluate_comprehensive(req: ComprehensiveEvalRequest):
         res = composite_evaluator.evaluate(req)
         return res
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Lỗi đánh giá Tổng hợp: {str(e)}")
+        logger.error("Comprehensive evaluation failed: %s", type(e).__name__)
+        raise HTTPException(status_code=503, detail="Không thể đánh giá câu trả lời") from e
 
 
 # Router for /rag query
@@ -625,11 +633,13 @@ def rag_query(req: RAGQueryRequest):
             "persona_used": str(selected_persona.value if hasattr(selected_persona, "value") else selected_persona)
         }
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Lỗi quy trình RAG: {str(e)}")
+        logger.error("RAG query failed: %s", type(e).__name__)
+        raise HTTPException(status_code=503, detail="Không thể truy vấn tài liệu") from e
 
 
 @interview_router.get("/persona-voice-preview")
-async def get_persona_voice_preview(persona: str = "strict_tech_lead"):
+@interview_router.get("/voice-preview", include_in_schema=False)
+async def get_persona_voice_preview(persona: str = Query("strict_tech_lead", max_length=64)):
     """
     Cung cấp audio WAV mẫu giọng đọc cho từng Persona để ứng viên nghe thử lúc chọn interviewer.
     """
@@ -696,7 +706,8 @@ async def tts_stream_endpoint(req: TTSStreamRequest):
 
 
 @interview_router.get("/tts-audio")
-async def tts_direct_audio(text: str, persona: str = "strict_tech_lead"):
+async def tts_direct_audio(text: str = Query(..., min_length=1, max_length=1000),
+                           persona: str = Query("strict_tech_lead", max_length=64)):
     """
     Trả về tệp nhị phân audio/wav trực tiếp cho một đoạn văn bản.
     """
@@ -729,4 +740,5 @@ def check_hallucination(req: HallucinationRequest):
         res = nli_engine.evaluate_hallucination(req.premise_context, req.ai_hypothesis)
         return res
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Lỗi kiểm tra ảo tưởng NLI: {str(e)}")
+        logger.error("NLI check failed: %s", type(e).__name__)
+        raise HTTPException(status_code=503, detail="Không thể kiểm tra câu trả lời") from e

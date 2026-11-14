@@ -14,17 +14,29 @@ import os
 from pathlib import Path
 import threading
 import time
+from datetime import timedelta
 from urllib.parse import urlsplit
 import uuid
+from app.common.config import settings
 
 logger = logging.getLogger(__name__)
 _scope = ContextVar("interview_trace", default=None)
 _lock = threading.Lock()
 _paths = {}
+_sensitive_names = ("payload", "messages", "answer", "cv", "prompt", "history", "body", "text", "output", "document")
+
+
+def _redact(value):
+    if isinstance(value, dict):
+        return {key: ("[redacted]" if any(name in str(key).lower() for name in _sensitive_names)
+                      else _redact(item)) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_redact(item) for item in value]
+    return value
 
 
 def enabled():
-    return bool(os.environ.get("LLM_TRACE_DIR", "").strip())
+    return settings.ENVIRONMENT != "production" and bool(os.environ.get("LLM_TRACE_DIR", "").strip())
 
 
 def emit(event, **fields):
@@ -34,16 +46,23 @@ def emit(event, **fields):
         folder = Path(os.environ["LLM_TRACE_DIR"]).expanduser().resolve()
         row = {"trace_version": 1, "event": event,
                "utc": datetime.now(timezone.utc).isoformat(),
-               **(_scope.get() or {}), **fields}
+               **(_scope.get() or {}), **_redact(fields)}
         # Runtime-only correlation state must not be serialized.
         row.pop("last_call_id", None)
         with _lock:
             if folder not in _paths:
-                folder.mkdir(parents=True, exist_ok=True)
+                folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+                if os.name == "posix":
+                    folder.chmod(0o700)
+                cutoff = datetime.now(timezone.utc) - timedelta(days=7)
+                for old in folder.glob("interview-*.jsonl"):
+                    if datetime.fromtimestamp(old.stat().st_mtime, timezone.utc) < cutoff:
+                        old.unlink()
                 _paths[folder] = folder / ("interview-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
                                           + f"-{os.getpid()}-{uuid.uuid4().hex[:6]}.jsonl")
                 logger.info("[LLM trace] Recording locally: %s", _paths[folder])
-            with _paths[folder].open("a", encoding="utf-8") as stream:
+            fd = os.open(_paths[folder], os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            with os.fdopen(fd, "a", encoding="utf-8") as stream:
                 stream.write(json.dumps(row, ensure_ascii=False) + "\n")
     except Exception:
         # An evaluation observer must not break the interview.

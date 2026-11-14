@@ -18,8 +18,8 @@ class EmbeddingEngine:
     @property
     def model(self):
         if self._model is None:
-            print(f"Loading Embedding Model: {self.model_name}...")
-            self._model = SentenceTransformer(self.model_name)
+            print("Loading embedding model...")
+            self._model = SentenceTransformer(self.model_name, revision=Config.EMBEDDING_MODEL_REVISION)
             self._model.max_seq_length = 384
         return self._model
 
