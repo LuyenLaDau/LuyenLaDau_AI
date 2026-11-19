@@ -14,6 +14,8 @@ from app.domains.interview.router import (
 )
 from app.domains.cv.router import cv_router
 from app.domains.proctor.router import proctor_router, ws_proctor_router
+from app.routers.admin import router as admin_router
+from app.routers.knowledge import router as knowledge_router
 
 # FastAPI Microservice Entrypoint for AI Candidate Answer Evaluation, Mock Interview & CV Rating
 validate_deployment(settings)
@@ -64,6 +66,8 @@ app.include_router(cv_router)
 # 3. Proctoring Domain
 app.include_router(proctor_router)
 app.include_router(ws_proctor_router)
+app.include_router(admin_router)
+app.include_router(knowledge_router)
 
 
 @app.get("/")
@@ -85,6 +89,10 @@ def internal_service_status():
         "model": api_llm_client.model,
         "embedding_loaded": embedding_engine._model is not None,
         "inference_tested": False,
+        "embedding_model": settings.EMBEDDING_MODEL_NAME,
+        "context_window": api_llm_client.get_context_window_info()["context_window"],
+        "hybrid_memory_enabled": settings.ENABLE_HYBRID_MEMORY,
+        "recent_turns": settings.HYBRID_MEMORY_RECENT_TURNS,
     }
 
 
