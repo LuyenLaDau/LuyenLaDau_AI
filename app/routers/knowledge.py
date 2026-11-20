@@ -36,8 +36,12 @@ def connection():
     import psycopg2
     conn = None
     try:
-        conn = psycopg2.connect(settings.DATABASE_URL, connect_timeout=3, options="-c statement_timeout=5000")
+        conn = psycopg2.connect(settings.DATABASE_URL, connect_timeout=3)
         with conn:
+            # Transaction poolers reject statement_timeout in startup options.
+            # SET LOCAL keeps the limit scoped to this transaction and pool-safe.
+            with conn.cursor() as cur:
+                cur.execute("SET LOCAL statement_timeout = 5000")
             yield conn
     except HTTPException:
         raise

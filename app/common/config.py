@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     MEMORY_TTL_SECONDS: int = 7200
     MEMORY_MAX_SESSIONS: int = 1000
     INTERNAL_API_KEY: str = ""
+    BACKEND_INTERNAL_URL: str = "http://localhost:8080"
     CORS_ALLOWED_ORIGINS: str = "http://localhost:5173,http://localhost:3000"
     MAX_UPLOAD_BYTES: int = 10485760
     CLOUD_CONTEXT_TOKENS: int = 32768

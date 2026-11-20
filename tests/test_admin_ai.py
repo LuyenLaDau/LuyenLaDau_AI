@@ -1,7 +1,26 @@
 from unittest.mock import MagicMock
 import pytest
 from app.routers import admin
+from app.routers import knowledge
 from app.common.config import settings
+
+
+def test_knowledge_connection_supports_transaction_poolers(monkeypatch):
+    connection = MagicMock()
+
+    def pooled_connect(url, **kwargs):
+        # Neon/PgBouncer rejects session options in the startup packet.
+        assert "options" not in kwargs
+        assert kwargs["connect_timeout"] == 3
+        return connection
+
+    monkeypatch.setattr("psycopg2.connect", pooled_connect)
+    with knowledge.connection() as opened:
+        assert opened is connection
+        connection.cursor.return_value.__enter__.return_value.execute.assert_called_once_with(
+            "SET LOCAL statement_timeout = 5000"
+        )
+    connection.close.assert_called_once()
 
 
 def test_status_does_not_load_models_or_expose_secrets(client, monkeypatch):

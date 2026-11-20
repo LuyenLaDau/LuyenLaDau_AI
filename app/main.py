@@ -5,6 +5,7 @@ from fastapi import HTTPException
 from app.common.config import settings
 from app.common.deployment import validate_deployment
 from app.common.access import internal_access, verify_ticket, bearer_token
+from app.common import access as ai_access
 from app.domains.interview.router import (
     interview_router,
     ws_router,
@@ -48,6 +49,7 @@ async def authenticate_ai(request, call_next):
             if request.url.path not in media_routes:
                 raise HTTPException(401, "Internal API authentication required")
             request.state.ai_claims = verify_ticket(bearer_token(request.headers, request.query_params))
+            await ai_access.require_media_access(request.state.ai_claims)
     except HTTPException as error:
         return JSONResponse({"detail": error.detail}, status_code=error.status_code)
     return await call_next(request)

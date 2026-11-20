@@ -25,6 +25,9 @@ def isolated_environment(monkeypatch, request):
         return
     monkeypatch.setattr(settings, "INTERNAL_API_KEY", "unit-test-service-key-with-more-than-32-characters")
     monkeypatch.setattr(settings, "LLM_PROVIDER", "local")
+    # Media policy is tested separately; other unit tests do not contact the Java service.
+    from unittest.mock import AsyncMock
+    monkeypatch.setattr("app.common.access.require_media_access", AsyncMock(return_value=None))
     def no_network(*args, **kwargs):
         raise AssertionError("Unit tests must mock external HTTP inference")
     async def no_async_network(*args, **kwargs):

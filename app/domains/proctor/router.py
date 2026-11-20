@@ -7,6 +7,7 @@ import time
 from typing import Optional
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, HTTPException, Query
 from app.common.access import verify_ticket, bearer_token
+from app.common import access as ai_access
 from app.domains.proctor.tracker import TwoStageViolationTracker
 
 proctor_router = APIRouter(prefix="/proctor", tags=["Interview Proctoring"])
@@ -91,10 +92,12 @@ async def websocket_proctor_endpoint(websocket: WebSocket, session_id: Optional[
         sid = claims["session_id"]
         if mode != "calibration" and session_id != sid:
             raise HTTPException(403, "Session mismatch")
+        await ai_access.require_media_access(claims)
     except HTTPException:
         await websocket.close(code=4401)
         return
     await websocket.accept()
+    policy_checked_at = time.monotonic()
     tracker = TwoStageViolationTracker() if mode == "calibration" else get_tracker(sid, claims.get("session_started_at"))
     try:
         await asyncio.to_thread(get_engine)
@@ -102,6 +105,9 @@ async def websocket_proctor_endpoint(websocket: WebSocket, session_id: Optional[
             message = await websocket.receive()
             if message.get("type") == "websocket.disconnect":
                 break
+            if time.monotonic() - policy_checked_at >= 5:
+                await ai_access.require_media_access(claims)
+                policy_checked_at = time.monotonic()
             raw = message.get("bytes")
             if raw is None:
                 data = json.loads(message.get("text", "{}"))
