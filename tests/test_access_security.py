@@ -7,6 +7,8 @@ import hmac
 import json
 import time
 
+import pytest
+
 from app.common import access
 
 
@@ -84,7 +86,8 @@ def test_body_limit_is_applied_before_handler(monkeypatch):
                 length=1024 * 1024 + 1) == 413
 
 
-def test_websocket_ticket_uses_subprotocol_and_session(monkeypatch):
+@pytest.mark.parametrize("use_asgi_subprotocols", [False, True])
+def test_websocket_ticket_uses_subprotocol_and_session(monkeypatch, use_asgi_subprotocols):
     monkeypatch.setattr(access.settings, "INTERNAL_API_KEY", SECRET)
     monkeypatch.setattr(access, "get_redis", lambda: None)
 
@@ -98,6 +101,9 @@ def test_websocket_ticket_uses_subprotocol_and_session(monkeypatch):
         scope = {"type": "websocket", "path": "/ws/proctor", "query_string":
                  f"session_id={session_id}".encode(), "headers":
                  [(b"sec-websocket-protocol", f"ai-ticket, {ticket()}".encode())], "state": {}}
+        if use_asgi_subprotocols:
+            scope["headers"] = []
+            scope["subprotocols"] = ["ai-ticket", ticket()]
         output = []
 
         async def receive():
