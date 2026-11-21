@@ -3,6 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from app.common.config import settings
 from app.common.access import AiAccessMiddleware
+from app.common.prefix import AiPrefixMiddleware
 from app.domains.interview.router import (
     interview_router,
     ws_router,
@@ -35,6 +36,8 @@ app.add_middleware(
     allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type"],
 )
+# Last middleware is outermost: normalize the tunnel prefix before auth and routing.
+app.add_middleware(AiPrefixMiddleware)
 
 # Register Domain Routers
 # 1. Interview Domain

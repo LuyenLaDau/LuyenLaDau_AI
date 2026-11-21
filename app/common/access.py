@@ -69,9 +69,9 @@ class AiAccessMiddleware:
         self._lock = threading.Lock()
         self._local_counts = defaultdict(int)
         self._active_websockets = defaultdict(int)
-        self._heavy_slots = asyncio.Semaphore(8)
-        self._cv_slots = asyncio.Semaphore(2)
-        self._tts_slots = asyncio.Semaphore(2)
+        self._heavy_slots = asyncio.Semaphore(max(1, settings.AI_HEAVY_CONCURRENCY))
+        self._cv_slots = asyncio.Semaphore(max(1, settings.AI_CV_CONCURRENCY))
+        self._tts_slots = asyncio.Semaphore(max(1, settings.AI_TTS_CONCURRENCY))
 
     def _within_quota(self, owner: str, path: str) -> bool:
         if path in self.CV_PATHS:
@@ -128,7 +128,9 @@ class AiAccessMiddleware:
             token = authorization[7:] if authorization.lower().startswith("bearer ") else ""
             query = parse_qs(scope.get("query_string", b"").decode("latin-1"))
             if scope["type"] == "websocket":
-                protocols = [item.strip() for item in _header(scope, b"sec-websocket-protocol").split(",")]
+                protocols = scope.get("subprotocols")
+                if protocols is None:
+                    protocols = [item.strip() for item in _header(scope, b"sec-websocket-protocol").split(",")]
                 if len(protocols) == 2 and protocols[0] == "ai-ticket":
                     token = protocols[1]
                     scope.setdefault("state", {})["ai_subprotocol"] = "ai-ticket"

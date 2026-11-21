@@ -21,7 +21,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Copy file requirements và cài đặt dependencies
 COPY requirements.lock .
-RUN pip install --no-cache-dir --require-hashes \
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --require-hashes --retries 10 --timeout 300 \
     --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.lock
 
 # Copy only runtime source and the verified YuNet model.
@@ -38,7 +39,7 @@ USER app
 # Expose port 8000 cho FastAPI
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=3 \
-    CMD curl --fail --silent http://127.0.0.1:8000/health/ready || exit 1
+    CMD curl --fail --silent http://127.0.0.1:8000/health/live || exit 1
 
 # Lệnh khởi chạy server FastAPI
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--ws-max-size", "1048576"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--ws", "wsproto", "--ws-max-size", "1048576"]

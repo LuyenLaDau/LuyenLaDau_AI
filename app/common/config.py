@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     NLI_MODEL_REVISION: str = "6c749ce3425cd33b46d187e45b92bbf96ee12ec7"
     HF_TOKEN: str = ""
     INTERNAL_API_KEY: str = ""
+    AI_HEAVY_CONCURRENCY: int = 8
+    AI_CV_CONCURRENCY: int = 2
+    AI_TTS_CONCURRENCY: int = 2
     STT_DEVICE: str = "auto"
     STT_MODEL: str = "openai/whisper-small"
     STT_MODEL_REVISION: str = "973afd24965f72e36ca33b3055d56a652f456b4d"
