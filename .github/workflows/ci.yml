@@ -30,6 +30,7 @@ jobs:
       - name: Verify Python 3.11 startup
         run: docker run --rm --entrypoint python luyenladau-ai:ci -c 'from app.main import app; print(app.version)'
       - name: Run tests with production dependencies
+        # STT benchmark tests import benchmarks.stt, which is absent from this repository.
         run: |
           docker run --rm --user root \
             -v "$PWD:/workspace:ro" -w /workspace \
