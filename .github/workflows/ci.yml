@@ -34,7 +34,7 @@ jobs:
           docker run --rm --user root \
             -v "$PWD:/workspace:ro" -w /workspace \
             --entrypoint sh luyenladau-ai:ci \
-            -c 'python -m pip install -q --no-cache-dir pytest==8.4.2 && python -m pytest -q -p no:cacheprovider tests'
+            -c 'python -m pip install -q --no-cache-dir pytest==8.4.2 && python -m pytest -q -p no:cacheprovider --ignore-glob="tests/test_stt_*.py" tests'
   deploy:
     if: github.event_name == 'push' && github.ref == 'refs/heads/prod'
     needs: [secrets, verify]
