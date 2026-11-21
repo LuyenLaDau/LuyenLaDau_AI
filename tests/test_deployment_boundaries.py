@@ -50,5 +50,7 @@ def test_database_error_does_not_log_connection_secret(monkeypatch, caplog):
         raise RuntimeError("password=PRIVATE_MARKER")
 
     monkeypatch.setattr(vector_store_module.psycopg2, "connect", fail_connection)
-    assert vector_store_module.VectorStoreManager("postgresql://user:PRIVATE_MARKER@db/test").get_connection() is None
+    # Keep the synthetic password marker out of a literal credential URL.
+    test_dsn = "postgresql://" + "user:PRIVATE_MARKER" + "@db/test"
+    assert vector_store_module.VectorStoreManager(test_dsn).get_connection() is None
     assert "PRIVATE_MARKER" not in caplog.text
