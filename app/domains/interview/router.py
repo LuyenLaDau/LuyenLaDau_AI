@@ -2,7 +2,7 @@
 import asyncio
 import json
 import logging
-from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect, Response
+from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect, Response, Query
 from fastapi.responses import StreamingResponse
 from app.common.config import settings
 from app.common.access import internal_access
@@ -199,23 +199,39 @@ def finalize_interview_feedback(req: InterviewFinalizeRequest):
 
 @evaluate_answer_router.post("/first-scenario", response_model=ScenarioAResponse)
 def evaluate_scenario_a(req: ScenarioARequest):
-    return embedding_engine.evaluate_scenario_a(req.candidate_answer, req.reference_answer)
+    try:
+        return embedding_engine.evaluate_scenario_a(req.candidate_answer, req.reference_answer)
+    except Exception:
+        raise unavailable() from None
 
 
 @evaluate_answer_router.post("/second-scenario", response_model=ScenarioBResponse)
 def evaluate_scenario_b(req: ScenarioBRequest):
-    questions = interview_service.generate_hypothetical_questions(req.candidate_answer)
-    result = embedding_engine.evaluate_answer_relevance(req.original_question, questions)
-    return {**result, "generated_questions": questions}
+    try:
+        questions = interview_service.generate_hypothetical_questions(req.candidate_answer)
+        result = embedding_engine.evaluate_answer_relevance(req.original_question, questions)
+        return {**result, "generated_questions": questions}
+    except Exception:
+        raise unavailable() from None
 
 
 @evaluate_answer_router.post("/comprehensive", response_model=ComprehensiveEvalResponse)
 def evaluate_comprehensive(req: ComprehensiveEvalRequest):
-    return composite_evaluator.evaluate(req)
+    try:
+        return composite_evaluator.evaluate(req)
+    except Exception:
+        raise unavailable() from None
 
 
 @rag_router.post("/query", response_model=RAGQueryResponse)
 def rag_query(req: RAGQueryRequest):
+    try:
+        return _rag_query(req)
+    except Exception:
+        raise unavailable() from None
+
+
+def _rag_query(req: RAGQueryRequest):
     from app.domains.interview.personas import get_persona_prompt
     contexts, citations = list(req.context_documents or []), []
     if not contexts:
@@ -226,22 +242,40 @@ def rag_query(req: RAGQueryRequest):
                 citations.append({"citation": result.get("citation", ""), "metadata": result.get("metadata", {}),
                                   "similarity": result.get("similarity", 0)})
     answer = api_llm_client.generate(f"{get_persona_prompt(req.persona)}\n<reference>{' '.join(contexts)}</reference>\nQuestion: {req.question}")
+    if not answer or not answer.strip():
+        raise ValueError("Empty RAG response")
     persona = req.persona.value if hasattr(req.persona, "value") else str(req.persona)
     return {"retrieved_contexts": contexts, "citations": citations, "generated_answer": answer, "persona_used": persona}
 
 
 @hallucination_router.post("/check", response_model=HallucinationResponse)
 def check_hallucination(req: HallucinationRequest):
-    return nli_engine.evaluate_hallucination(req.premise_context, req.ai_hypothesis)
+    try:
+        return nli_engine.evaluate_hallucination(req.premise_context, req.ai_hypothesis)
+    except Exception:
+        raise unavailable() from None
 
 
+@interview_router.get("/persona-voice-preview", include_in_schema=False)
 @interview_router.get("/voice-preview")
-async def get_persona_voice_preview(persona: str = "strict_tech_lead"):
+async def get_persona_voice_preview(persona: str = Query("strict_tech_lead", max_length=64)):
     from app.domains.interview.tts_service import tts_service
     audio = await tts_service.get_sample_wav_bytes(persona)
     if not audio:
         raise HTTPException(503, "Speech synthesis is unavailable")
     return Response(audio, media_type="audio/wav")
+
+
+@interview_router.get("/tts-audio", include_in_schema=False)
+@interview_router.get("/tts")
+async def tts_direct_audio(text: str = Query(..., min_length=1, max_length=6000),
+                           persona: str = Query("strict_tech_lead", max_length=64)):
+    import base64
+    from app.domains.interview.tts_service import tts_service
+    result = await tts_service.synthesize_sentence(text, persona)
+    if not result:
+        raise HTTPException(503, "Speech synthesis is unavailable")
+    return Response(base64.b64decode(result["audio_base64"]), media_type="audio/wav")
 
 
 @interview_router.post("/tts-stream")

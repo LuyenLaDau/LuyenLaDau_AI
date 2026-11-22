@@ -4,6 +4,7 @@ from app.common.scoring import checked_score
 from typing import List, Optional, Dict, Any
 from app.common.llm.client import api_llm_client
 from app.common.llm.json_parser import extract_json_payload
+from app.common.llm.benchmark_trace import traced, mark_fallback
 from app.common.constants import (
     TEMP_DETERMINISTIC,
     TEMP_JUDGE,
@@ -19,6 +20,7 @@ class InterviewService:
     Domain service for orchestrating mock interview dialogue and evaluations via Cloud LLM API.
     """
 
+    @traced("relevance")
     def generate_hypothetical_questions(self, candidate_answer: str, llm_client: Optional[Any] = None) -> List[str]:
         client = llm_client or api_llm_client
         prompt = (
@@ -79,6 +81,7 @@ class InterviewService:
 
         raise RuntimeError("AI returned invalid structured data; no evaluation was generated")
 
+    @traced("start")
     def generate_interview_start(
         self,
         persona_prompt: str,
@@ -119,7 +122,9 @@ class InterviewService:
         )
         raw = client.generate(prompt, temperature=TEMP_START, max_tokens=512, format_json=True, repeat_penalty=REPEAT_PENALTY_DEFAULT)
         parsed = extract_json_payload(raw, expected_type=dict)
-        if parsed and isinstance(parsed, dict) and "greeting" in parsed and "first_question" in parsed:
+        if (parsed and isinstance(parsed, dict)
+                and all(isinstance(parsed.get(key), str) and parsed[key].strip()
+                        for key in ("greeting", "first_question"))):
             clean_greeting = str(parsed["greeting"]).strip()
             for bad_token in ["[Tên của bạn]", "[Tên bạn]", "[Tên]", "[Your Name]"]:
                 clean_greeting = clean_greeting.replace(bad_token, "").strip()
@@ -129,6 +134,9 @@ class InterviewService:
             for bad_token in ["[Tên của bạn]", "[Tên bạn]", "[Tên]", "[Your Name]"]:
                 clean_q = clean_q.replace(bad_token, "").strip()
             clean_q = re.sub(r'\s+', ' ', clean_q).strip()
+
+            if not clean_greeting or not clean_q:
+                raise RuntimeError("AI returned an empty interview opening after filtering")
 
             return {
                 "greeting": clean_greeting,
@@ -159,6 +167,7 @@ class InterviewService:
             f"{instruction} Respond only with the interviewer's new dialogue, in two to four sentences."
         )
 
+    @traced("turn")
     def generate_interview_turn(
         self,
         persona_prompt: str,
@@ -243,6 +252,7 @@ class InterviewService:
 
         raise RuntimeError("AI did not return a reply")
 
+    @traced("turn")
     async def generate_interview_turn_stream(self, persona_prompt: str, target_role: str,
                                              seniority_level: str = "junior", history_text: str = "",
                                              candidate_answer: str = "", job_description=None, context_docs=None,
@@ -282,6 +292,7 @@ class InterviewService:
         if not emitted:
             raise RuntimeError("AI response was empty after filtering. Please retry.")
 
+    @traced("finalize")
     def generate_interview_finalize(
         self,
         persona_prompt: str,

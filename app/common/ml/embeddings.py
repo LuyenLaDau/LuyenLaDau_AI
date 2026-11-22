@@ -22,7 +22,7 @@ class EmbeddingEngine:
             with self._load_lock:
                 if self._model is None:
                     print(f"Loading Embedding Model: {self.model_name}...")
-                    model = SentenceTransformer(self.model_name)
+                    model = SentenceTransformer(self.model_name, revision=Config.EMBEDDING_MODEL_REVISION)
                     model.max_seq_length = 384
                     self._model = model
         return self._model

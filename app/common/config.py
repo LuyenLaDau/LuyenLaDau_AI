@@ -1,8 +1,9 @@
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 from typing import List, Tuple
 from app.common.constants import ACTIVE_LLM_PROVIDER, LLM_PROVIDER_LOCAL, LLM_PROVIDER_CLOUD
 
 class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
     ENVIRONMENT: str = "development"
     LOG_LEVEL: str = "INFO"
 
@@ -47,11 +48,23 @@ class Settings(BaseSettings):
     # Vector DB / pgvector
     DATABASE_URL: str = "postgresql://postgres:password@localhost:5432/kltn_vector_db"
     VECTOR_SCHEMA_AUTOCREATE: bool = True
+    REDIS_HOST: str = ""
+    REDIS_PASSWORD: str = ""
 
     # Evaluation & Retrieval Embedding Model (Multilingual 384-d)
-    EMBEDDING_MODEL_NAME: str = "paraphrase-multilingual-MiniLM-L12-v2"
+    EMBEDDING_MODEL_NAME: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+    EMBEDDING_MODEL_REVISION: str = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42"
     NLI_MODEL_NAME_EN: str = "cross-encoder/nli-deberta-v3-base"
+    NLI_MODEL_REVISION: str = "6c749ce3425cd33b46d187e45b92bbf96ee12ec7"
     HF_TOKEN: str = ""
+    AI_HEAVY_CONCURRENCY: int = 8
+    AI_CV_CONCURRENCY: int = 2
+    AI_TTS_CONCURRENCY: int = 2
+    STT_DEVICE: str = "auto"
+    STT_MODEL: str = "openai/whisper-small"
+    STT_MODEL_REVISION: str = "973afd24965f72e36ca33b3055d56a652f456b4d"
+    STT_AUTO_DETECT_LANGUAGE: bool = True
+    STT_FFMPEG: str = "ffmpeg"
 
     # Composite Evaluation Weights
     WEIGHT_LLM_JUDGE: float = 0.60
@@ -91,11 +104,6 @@ class Settings(BaseSettings):
         (0.10, "Cần lưu ý"),
         (0.00, "Rất đáng tin cậy")
     ]
-
-    class Config:
-        env_file = ".env"
-        env_file_encoding = "utf-8"
-        extra = "ignore"
 
 settings = Settings()
 Config = settings  # Backward compatibility alias

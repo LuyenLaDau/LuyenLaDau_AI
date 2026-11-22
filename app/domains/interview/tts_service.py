@@ -51,7 +51,7 @@ class VieNeuTTSService:
                 self._engine = Vieneu(mode=self.mode)
                 logger.info("[VieNeuTTS] Engine initialized successfully.")
             except Exception as e:
-                logger.error(f"[VieNeuTTS] Failed to initialize engine: {e}")
+                logger.error("[VieNeuTTS] Failed to initialize engine: %s", type(e).__name__)
                 self._engine = None
 
     @classmethod
@@ -127,7 +127,7 @@ class VieNeuTTSService:
                 "voice": voice,
             }
         except Exception as e:
-            logger.error(f"[VieNeuTTS Synthesis Error] text='{clean_text[:40]}...': {e}")
+            logger.error("[VieNeuTTS Synthesis Error] %s", type(e).__name__)
             return None
 
     async def synthesize_sentence(self, text: str, persona: Optional[str] = None) -> Optional[Dict[str, Any]]:
@@ -135,6 +135,8 @@ class VieNeuTTSService:
         Non-blocking async wrapper to synthesize a sentence in a background threadpool.
         """
         voice = self.resolve_voice(persona)
+        # The worker owns the threading.RLock. An RLock cannot be entered with
+        # async with, and acquiring it here would block the event loop.
         return await asyncio.to_thread(self._synthesize_sync, text, voice)
 
     async def get_sample_wav_bytes(self, persona: str) -> Optional[bytes]:
@@ -161,7 +163,7 @@ class VieNeuTTSService:
                 self._sample_cache[p_lower] = wav
                 return wav
             except Exception as e:
-                logger.error(f"[VieNeuTTS Sample Error] {e}")
+                logger.error("[VieNeuTTS Sample Error] %s", type(e).__name__)
                 return None
 
         return await asyncio.to_thread(_generate)

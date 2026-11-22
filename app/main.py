@@ -1,11 +1,12 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from fastapi import HTTPException
 from app.common.config import settings
 from app.common.deployment import validate_deployment
-from app.common.access import internal_access, verify_ticket, bearer_token
-from app.common import access as ai_access
+from app.common.access import AiAccessMiddleware
+from app.common.prefix import AiPrefixMiddleware
+from app.domains.stt.router import router as stt_router
+from app.common.llm.benchmark_trace import InterviewTraceMiddleware
 from app.domains.interview.router import (
     interview_router,
     ws_router,
@@ -29,6 +30,10 @@ app = FastAPI(
     version="2.2.0"
 )
 
+# Authenticate and bound requests before optional tracing buffers their content.
+app.add_middleware(InterviewTraceMiddleware)
+app.add_middleware(AiAccessMiddleware)
+
 # CORS middleware for Java Backend / React Frontend cross-origin calls
 app.add_middleware(
     CORSMiddleware,
@@ -37,22 +42,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-
-@app.middleware("http")
-async def authenticate_ai(request, call_next):
-    if request.method == "OPTIONS" or request.url.path in ("/", "/docs", "/openapi.json", "/redoc"):
-        return await call_next(request)
-    try:
-        if not internal_access(request.headers):
-            media_routes = {"/mock-interview/tts-stream", "/mock-interview/tts", "/mock-interview/voice-preview", "/proctor/config"}
-            if request.url.path not in media_routes:
-                raise HTTPException(401, "Internal API authentication required")
-            request.state.ai_claims = verify_ticket(bearer_token(request.headers, request.query_params))
-            await ai_access.require_media_access(request.state.ai_claims)
-    except HTTPException as error:
-        return JSONResponse({"detail": error.detail}, status_code=error.status_code)
-    return await call_next(request)
+app.add_middleware(AiPrefixMiddleware)
 
 # Register Domain Routers
 # 1. Interview Domain
@@ -70,6 +60,7 @@ app.include_router(proctor_router)
 app.include_router(ws_proctor_router)
 app.include_router(admin_router)
 app.include_router(knowledge_router)
+app.include_router(stt_router)
 
 
 @app.get("/")
@@ -96,6 +87,47 @@ def internal_service_status():
         "hybrid_memory_enabled": settings.ENABLE_HYBRID_MEMORY,
         "recent_turns": settings.HYBRID_MEMORY_RECENT_TURNS,
     }
+
+
+@app.get("/health/live")
+def liveness():
+    return {"status": "alive"}
+
+
+@app.get("/health/ready")
+def readiness():
+    from app.common.ml.vector_store import vector_store
+    from app.common.redis_client import get_redis
+    from pathlib import Path
+
+    project_root = Path(__file__).resolve().parents[1]
+    model_available = any(Path(path).is_file() for path in (
+        project_root / "models" / "face_detection_yunet_2023mar.onnx",
+        project_root / "face_detection_yunet_2023mar.onnx",
+        Path(__file__).resolve().parent / "domains" / "proctor" / "assets" / "face_detection_yunet_2023mar.onnx",
+    ))
+    connection = vector_store.get_connection()
+    database_available = connection is not None
+    vector_available = False
+    if connection is not None:
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT to_regclass('document_embeddings')")
+                vector_available = cursor.fetchone()[0] is not None
+        except Exception:
+            vector_available = False
+        connection.close()
+    cache = get_redis()
+    try:
+        redis_available = cache is None or bool(cache.ping())
+    except Exception:
+        redis_available = False
+    if not model_available or not database_available or not vector_available or not redis_available:
+        return JSONResponse(status_code=503, content={"status": "not_ready",
+                                                     "model": model_available, "database": database_available,
+                                                     "vector_table": vector_available,
+                                                     "redis": redis_available})
+    return {"status": "ready"}
 
 
 if __name__ == "__main__":

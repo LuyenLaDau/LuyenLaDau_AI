@@ -1,6 +1,8 @@
-from pydantic import BaseModel, Field
-from typing import Optional, List, Union, Dict, Any
+from pydantic import BaseModel, Field, StringConstraints
+from typing import Optional, List, Union, Annotated, Dict, Any
 from enum import Enum
+
+ContextText = Annotated[str, StringConstraints(max_length=10000)]
 
 class PersonaEnum(str, Enum):
     STRICT_TECH_LEAD = "strict_tech_lead"
@@ -51,8 +53,8 @@ class SeniorityLevelEnum(str, Enum):
 
 # --- Single-turn Message ---
 class TurnMessage(BaseModel):
-    sender: str = Field(..., description="Người gửi: 'user' hoặc 'persona'")
-    content: str = Field(..., description="Nội dung lời thoại/câu hỏi/câu trả lời")
+    sender: str = Field(..., max_length=32, description="Người gửi: 'user' hoặc 'persona'")
+    content: str = Field(..., max_length=6000, description="Nội dung lời thoại/câu hỏi/câu trả lời")
 
 
 # --- Mock Interview Session Flow ---
@@ -60,10 +62,10 @@ class InterviewStartRequest(BaseModel):
     previous_questions: List[str] = Field(default_factory=list, max_length=8)
     language: str = Field(default="vi", pattern="^(vi|en)$")
     persona: Optional[Union[PersonaEnum, str]] = Field(default=PersonaEnum.STRICT_TECH_LEAD, description="Persona AI phỏng vấn")
-    target_role: Optional[str] = Field(default="Backend Software Engineer", description="Vị trí ứng tuyển")
+    target_role: Optional[str] = Field(default="Backend Software Engineer", max_length=200, description="Vị trí ứng tuyển")
     seniority_level: Optional[SeniorityLevelEnum] = Field(default=SeniorityLevelEnum.FRESHER, description="Trình độ/Cấp độ kinh nghiệm")
-    job_description: Optional[str] = Field(default=None, description="Mô tả công việc (JD) + Ghi chú bổ sung")
-    cv_summary: Optional[str] = Field(default=None, description="Nội dung CV ứng viên (Markdown format)")
+    job_description: Optional[str] = Field(default=None, max_length=12000, description="Mô tả công việc (JD) + Ghi chú bổ sung")
+    cv_summary: Optional[str] = Field(default=None, max_length=40000, description="Nội dung CV ứng viên (Markdown format)")
 
 class InterviewStartResponse(BaseModel):
     status: str = Field(default="success")
@@ -75,18 +77,18 @@ class InterviewStartResponse(BaseModel):
 
 
 class InterviewTurnRequest(BaseModel):
+    session_id: str = Field(..., min_length=1, max_length=128, pattern=r".*\S.*")
+    rolling_summary: Optional[str] = Field(default=None, max_length=40000)
     language: str = Field(default="vi", pattern="^(vi|en)$")
     persona: Optional[Union[PersonaEnum, str]] = Field(default=PersonaEnum.STRICT_TECH_LEAD, description="Persona AI phỏng vấn")
     target_role: Optional[str] = Field(default="Backend Software Engineer", description="Vị trí ứng tuyển")
     seniority_level: Optional[SeniorityLevelEnum] = Field(default=SeniorityLevelEnum.FRESHER, description="Trình độ/Cấp độ kinh nghiệm")
-    history: List[TurnMessage] = Field(default_factory=list, description="Lịch sử các lượt trao đổi trước đó")
-    candidate_answer: str = Field(..., min_length=1, max_length=6000, description="Câu trả lời mới nhất của ứng viên")
-    job_description: Optional[str] = Field(default=None, description="Mô tả công việc (JD) hoặc ngữ cảnh")
-    context_documents: Optional[List[str]] = Field(default=None, description="Tài liệu tham khảo bổ sung (RAG)")
+    history: List[TurnMessage] = Field(default_factory=list, max_length=100, description="Lịch sử các lượt trao đổi trước đó")
+    candidate_answer: str = Field(..., max_length=6000, description="Câu trả lời mới nhất của ứng viên")
+    job_description: Optional[str] = Field(default=None, max_length=12000, description="Mô tả công việc (JD) hoặc ngữ cảnh")
+    context_documents: Optional[List[ContextText]] = Field(default=None, max_length=8, description="Tài liệu tham khảo bổ sung (RAG)")
     phase: Optional[str] = Field(default="normal", description="Giai đoạn phỏng vấn: 'normal', 'last_question', 'wrap_up', 'timeout'")
-    remaining_seconds: Optional[int] = Field(default=None, description="Số giây còn lại của buổi phỏng vấn")
-    session_id: Optional[str] = Field(default=None, description="Mã phiên phỏng vấn để duy trì Hybrid Rolling Memory")
-    rolling_summary: Optional[str] = Field(default=None, description="Bản ghi nhớ tích lũy từ các lượt trước do Cloud tóm tắt")
+    remaining_seconds: Optional[int] = Field(default=None, ge=0, le=7200, description="Số giây còn lại của buổi phỏng vấn")
 
 class InterviewTurnResponse(BaseModel):
     status: str = Field(default="success")
@@ -102,7 +104,7 @@ class InterviewFinalizeRequest(BaseModel):
     persona: Optional[Union[PersonaEnum, str]] = Field(default=PersonaEnum.STRICT_TECH_LEAD, description="Persona AI phỏng vấn")
     target_role: Optional[str] = Field(default="Backend Software Engineer", description="Vị trí ứng tuyển")
     seniority_level: Optional[SeniorityLevelEnum] = Field(default=SeniorityLevelEnum.FRESHER, description="Trình độ/Cấp độ kinh nghiệm")
-    history: List[TurnMessage] = Field(..., description="Toàn bộ nhật ký cuộc phỏng vấn")
+    history: List[TurnMessage] = Field(..., max_length=100, description="Toàn bộ nhật ký cuộc phỏng vấn")
 
 
 class RubricItemSchema(BaseModel):
@@ -135,8 +137,8 @@ class InterviewFinalizeResponse(BaseModel):
 
 # --- Answer Evaluation Schemas ---
 class ScenarioARequest(BaseModel):
-    candidate_answer: str = Field(..., description="Câu trả lời của ứng viên")
-    reference_answer: str = Field(..., description="Đáp án chuẩn của chuyên gia")
+    candidate_answer: str = Field(..., max_length=6000, description="Câu trả lời của ứng viên")
+    reference_answer: str = Field(..., max_length=6000, description="Đáp án chuẩn của chuyên gia")
 
 class ScenarioAResponse(BaseModel):
     recall_coverage: float
@@ -146,8 +148,8 @@ class ScenarioAResponse(BaseModel):
 
 
 class ScenarioBRequest(BaseModel):
-    original_question: str = Field(..., description="Câu hỏi gốc ban đầu")
-    candidate_answer: str = Field(..., description="Câu trả lời của ứng viên")
+    original_question: str = Field(..., max_length=4000, description="Câu hỏi gốc ban đầu")
+    candidate_answer: str = Field(..., max_length=6000, description="Câu trả lời của ứng viên")
     persona: Optional[Union[PersonaEnum, str]] = Field(default=PersonaEnum.STRICT_TECH_LEAD, description="Persona đánh giá")
 
 class ScenarioBResponse(BaseModel):
@@ -158,9 +160,9 @@ class ScenarioBResponse(BaseModel):
 
 
 class ComprehensiveEvalRequest(BaseModel):
-    original_question: str = Field(..., description="Câu hỏi phỏng vấn gốc")
-    candidate_answer: str = Field(..., description="Câu trả lời của ứng viên")
-    reference_answer: Optional[str] = Field(default=None, description="Đáp án chuẩn của chuyên gia (tùy chọn)")
+    original_question: str = Field(..., max_length=4000, description="Câu hỏi phỏng vấn gốc")
+    candidate_answer: str = Field(..., max_length=6000, description="Câu trả lời của ứng viên")
+    reference_answer: Optional[str] = Field(default=None, max_length=6000, description="Đáp án chuẩn của chuyên gia (tùy chọn)")
     persona: Optional[Union[PersonaEnum, str]] = Field(default=PersonaEnum.STRICT_TECH_LEAD, description="Persona đóng vai phỏng vấn")
 
 class SubScores(BaseModel):
@@ -196,10 +198,10 @@ class ComprehensiveEvalResponse(BaseModel):
 
 # --- RAG & Hallucination Schemas ---
 class RAGQueryRequest(BaseModel):
-    question: str = Field(..., description="Câu hỏi của người dùng hoặc ứng viên")
+    question: str = Field(..., max_length=4000, description="Câu hỏi của người dùng hoặc ứng viên")
     persona: Optional[Union[PersonaEnum, str]] = Field(default=PersonaEnum.STRICT_TECH_LEAD, description="Persona AI đóng vai")
-    context_documents: Optional[List[str]] = Field(default=None, description="Danh sách văn bản/tài liệu truyền vào (tùy chọn)")
-    top_k: int = Field(default=3, description="Số lượng tài liệu truy vấn pgvector tối đa")
+    context_documents: Optional[List[ContextText]] = Field(default=None, max_length=8, description="Danh sách văn bản/tài liệu truyền vào (tùy chọn)")
+    top_k: int = Field(default=3, ge=1, le=10, description="Số lượng tài liệu truy vấn pgvector tối đa")
 
 class CitationItem(BaseModel):
     citation: str = Field(..., description="Chuỗi trích dẫn định dạng sẵn")
@@ -216,8 +218,8 @@ class RAGQueryResponse(BaseModel):
 
 
 class HallucinationRequest(BaseModel):
-    premise_context: str = Field(..., description="Tài liệu tham khảo/tiền đề (Premise)")
-    ai_hypothesis: str = Field(..., description="Câu trả lời của AI/ứng viên (Hypothesis)")
+    premise_context: str = Field(..., max_length=10000, description="Tài liệu tham khảo/tiền đề (Premise)")
+    ai_hypothesis: str = Field(..., max_length=6000, description="Câu trả lời của AI/ứng viên (Hypothesis)")
 
 class HallucinationResponse(BaseModel):
     entailment: float

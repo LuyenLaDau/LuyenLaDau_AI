@@ -34,8 +34,8 @@ class NLIEngine:
     def _load_models_locked(self):
         from transformers import AutoTokenizer, AutoModelForSequenceClassification
         print(f"Loading NLI Model: {self.model_name}...")
-        tokenizer = AutoTokenizer.from_pretrained(self.model_name)
-        model = AutoModelForSequenceClassification.from_pretrained(self.model_name)
+        tokenizer = AutoTokenizer.from_pretrained(self.model_name, revision=Config.NLI_MODEL_REVISION)
+        model = AutoModelForSequenceClassification.from_pretrained(self.model_name, revision=Config.NLI_MODEL_REVISION, use_safetensors=True)
         model.eval()
         self._tokenizer, self._model = tokenizer, model
 

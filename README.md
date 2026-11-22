@@ -19,6 +19,8 @@ Model được nạp khi tính năng cần đến nó, không tải toàn bộ m
 
 Python 3.10+; chạy từ thư mục repo:
 
+Image production dùng Python 3.11 và `requirements.lock` có hash. Khi xác minh image, cần chạy Docker build riêng; kết quả test trên Python local không thay thế bước này.
+
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
@@ -76,5 +78,9 @@ python -m pytest -q --run-model-integration
 ```
 
 Cần tự kiểm chứng camera/microphone thật, VieNeu, PostgreSQL/pgvector và nhà cung cấp LLM. Test với mock không xác nhận độ chính xác chấm điểm.
+
+STT dùng `POST /stt/transcriptions` với service key do backend giữ. Cần FFmpeg trong PATH hoặc cấu hình `STT_FFMPEG`; model Whisper được nạp khi có yêu cầu. `STT_DEVICE`, `STT_MODEL`, `STT_MODEL_REVISION` và `STT_AUTO_DETECT_LANGUAGE` có trong `.env.example`. Redis là tùy chọn trong môi trường local; cấu hình `REDIS_HOST` và `REDIS_PASSWORD` để giữ chứng cứ camera qua lần khởi động lại tiến trình.
+
+Mã benchmark STT nằm trong `benchmarks/stt/` và được đưa vào Git cùng bộ test; CI chạy cả nhóm `test_stt_*`. Ghi âm kèm bản chép tay `.txt`, dùng `python -m benchmarks.stt.prepare_interview_dataset <recordings> <output>` để đóng băng dữ liệu, rồi `python -m benchmarks.stt.evaluate_application --manifest <output>/manifest.jsonl --output <run> --warmup`. Thêm `--resume --check-only` để kiểm tra tiến độ mà không chạy lại suy luận. Các file âm thanh, kết quả và model cache không được đưa vào Git.
 
 Training SFT/DPO là bước tuỳ chọn, không bắt buộc để dùng API. Dùng virtual environment riêng với `requirements-training.txt`; scripts trong `training/` dùng `BASE_MODEL_NAME`, `HF_TOKEN`, `LORA_*`, `DPO_BETA` từ settings. Cấu hình hiện có được kiểm tra bằng AST, chưa chạy huấn luyện GPU. Cần môi trường CUDA/bitsandbytes tương thích và dataset JSON tương ứng.

@@ -19,7 +19,8 @@ def turn(**changes):
                 seniority_level="senior", candidate_answer="I use transactions and indexes.", context_documents=["Actual CV"], **changes)
 
 def ticket(**changes):
-    claims = dict(owner_id=42, session_id="owned-session-42", purpose="interview", exp=time.time() + 60)
+    claims = dict(owner_id=42, session_id="owned-session-42", purpose="interview",
+                  session_started_at=int(time.time()) - 30, exp=int(time.time()) + 60)
     claims.update(changes)
     body = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
     sig = base64.urlsafe_b64encode(hmac.new(settings.INTERNAL_API_KEY.encode(), body.encode(), hashlib.sha256).digest()).decode().rstrip("=")
