@@ -104,6 +104,12 @@ class CvGrader:
                 target_role=target_role,
                 job_description=job_description or target_role
             )
+            detailed_annotations = self._generate_detailed_annotations(
+                bullet_map, target_role, job_description or target_role
+            )
+            stage2_data = stage2_data.model_copy(update={
+                "annotations": [*stage2_data.annotations, *detailed_annotations]
+            })
 
             # 6. Calibrated Mathematical Composite Score
             # D1-D4 sum is in [0, 80]
@@ -176,18 +182,21 @@ class CvGrader:
 
             # 8. Filter & Match Valid Annotations
             valid_annotations: List[CvAnnotationItem] = []
+            seen_annotations = set()
             for ann in stage2_data.annotations:
                 target_id = ann.target_bullet_id
                 target_phrase = ann.target_phrase.strip() if ann.target_phrase else ""
 
-                if target_id not in bullet_map and target_phrase:
+                if target_phrase and (target_id not in bullet_map or target_phrase.casefold() not in bullet_map[target_id].casefold()):
                     for b_id, b_text in bullet_map.items():
-                        if target_phrase.lower() in b_text.lower():
+                        if target_phrase.casefold() in b_text.casefold():
                             target_id = b_id
                             break
 
-                if target_id in bullet_map and target_phrase:
-                    sentiment = ann.sentiment if ann.sentiment in ["good", "bad"] else ("good" if ann.annotation_type == "checkmark" else "bad")
+                key = (target_id, target_phrase.casefold())
+                if target_id in bullet_map and target_phrase and target_phrase.casefold() in bullet_map[target_id].casefold() and key not in seen_annotations:
+                    seen_annotations.add(key)
+                    sentiment = ann.sentiment if ann.sentiment in ["good", "bad", "warning"] else ("good" if ann.annotation_type == "checkmark" else "bad")
                     valid_annotations.append(CvAnnotationItem(
                         target_bullet_id=target_id,
                         target_phrase=target_phrase,
@@ -846,6 +855,61 @@ class CvGrader:
             return [str(s).strip() for s in parsed if s and str(s).strip()]
         return [target_role, "Git", "REST API", "Database"]
 
+    def _generate_detailed_annotations(
+        self,
+        bullet_map: Dict[str, str],
+        target_role: str,
+        job_description: str,
+    ) -> List[Stage2RawAnnotation]:
+        """Review every extracted bullet in small batches so output length does not limit coverage."""
+        if not bullet_map:
+            return []
+
+        annotations: List[Stage2RawAnnotation] = []
+        bullets = list(bullet_map.items())
+        for start in range(0, len(bullets), 10):
+            batch = bullets[start:start + 10]
+            bullet_lines = "\n".join(f"- [{bullet_id}]: {text}" for bullet_id, text in batch)
+            prompt = (
+                f"Bạn là người chấm CV cho vị trí {target_role}. JD: {job_description[:1200]}\n"
+                f"Nhận xét trực tiếp trên các dòng CV sau:\n{bullet_lines}\n\n"
+                "Viết chú thích bút đỏ/xanh cho mọi dòng có điểm mạnh cụ thể hoặc chỗ cần cải thiện. "
+                "Có thể viết nhiều nhận xét trên một dòng khi chúng nói về các chi tiết khác nhau. "
+                "Không giới hạn số lượng, nhưng bỏ qua nhận xét trùng lặp, chung chung hoặc không có bằng chứng trong CV. "
+                "Mỗi target_phrase phải là cụm từ liên tục xuất hiện chính xác trong dòng mang target_bullet_id; "
+                "không nhận xét phần không có trong các dòng trên. "
+                "Mỗi comment ngắn gọn, nêu rõ điểm tốt hoặc hành động cải thiện; không bịa số liệu.\n"
+                "Trả về JSON object có trường annotations là array. Mỗi phần tử gồm "
+                "target_bullet_id, target_phrase, annotation_type "
+                "(circle, underline, wavy_underline, strikethrough hoặc checkmark), "
+                "sentiment (good, bad hoặc warning), comment, replacement_text (nếu cần)."
+            )
+            try:
+                raw = api_llm_client.generate(prompt, temperature=TEMP_EVALUATE, max_tokens=3072, format_json=True)
+                parsed = extract_json_payload(raw, expected_type=dict)
+                items = parsed.get("annotations", []) if isinstance(parsed, dict) else []
+                if not isinstance(items, list):
+                    continue
+                batch_ids = {bullet_id for bullet_id, _ in batch}
+                for item in items:
+                    if not isinstance(item, dict) or item.get("target_bullet_id") not in batch_ids:
+                        continue
+                    phrase = str(item.get("target_phrase") or "").strip()
+                    comment = str(item.get("comment") or "").strip()
+                    if not phrase or not comment or phrase.casefold() not in bullet_map[item["target_bullet_id"]].casefold():
+                        continue
+                    annotations.append(Stage2RawAnnotation(
+                        target_bullet_id=item["target_bullet_id"],
+                        target_phrase=phrase,
+                        annotation_type=str(item.get("annotation_type") or "circle"),
+                        sentiment=str(item.get("sentiment") or "bad"),
+                        replacement_text=item.get("replacement_text"),
+                        comment=comment,
+                    ))
+            except Exception as error:
+                logging.getLogger(__name__).warning("Detailed CV annotations batch failed: %s", type(error).__name__)
+        return annotations
+
     def _evaluate_deep_rubrics(
         self,
         structured_cv: CvStructuredData,
@@ -870,7 +934,7 @@ class CvGrader:
             f"Chỉ nhận xét dựa trên bằng chứng CV ở trên. Phân biệt điểm thi ghi trong CV với chứng chỉ đã xác minh; không nói CV thiếu một mục đã được ghi rõ.\n\n"
             f"Danh sách các dòng kinh nghiệm & dự án của ứng viên kèm ID:\n"
             f"{bullet_lines}\n\n"
-            f"Hãy chấm điểm 4 tiêu chí năng lực (từ 0.0 đến 20.0 điểm) và tạo 2-4 chú thích đỏ/xanh (Red/Green pen annotations):\n"
+            f"Hãy chấm điểm 4 tiêu chí năng lực (từ 0.0 đến 20.0 điểm) và nêu các chú thích quan trọng trên CV:\n"
             f"1. d1_experience_context_score (0-20): Điểm kinh nghiệm thực tế & thời gian làm việc.\n"
             f"   d1_feedback: CHUỖI VĂN BẢN THUẦN (PLAIN TEXT) 1-2 câu tiếng Việt nhận xét súc tích tiêu chí 1. TUYỆT ĐỐI KHÔNG dùng thẻ HTML (<font>, <span>,...) hay list/dict.\n"
             f"2. d2_education_score (0-20): Điểm nền tảng đào tạo, bằng cấp & chứng chỉ.\n"
@@ -879,7 +943,7 @@ class CvGrader:
             f"   d3_feedback: CHUỖI VĂN BẢN THUẦN (PLAIN TEXT) 1-2 câu tiếng Việt nhận xét súc tích tiêu chí 3. TUYỆT ĐỐI KHÔNG dùng thẻ HTML (<font>, <span>,...) hay list/dict.\n"
             f"4. d4_implicit_indicators_score (0-20): Điểm kỹ năng mềm, tư duy giải quyết vấn đề và tiềm năng.\n"
             f"   d4_feedback: CHUỖI VĂN BẢN THUẦN (PLAIN TEXT) 1-2 câu tiếng Việt nhận xét súc tích tiêu chí 4. TUYỆT ĐỐI KHÔNG dùng thẻ HTML (<font>, <span>,...) hay list/dict.\n"
-            f"5. annotations: Danh sách 2 đến 4 chú thích trực tiếp lên từ khóa trong các bullet trên. Mỗi chú thích là 1 JSON Object gồm:\n"
+            f"5. annotations: Các chú thích trực tiếp lên từ khóa trong các bullet trên; không giới hạn số lượng, tránh lặp và chỉ nhận xét khi có bằng chứng cụ thể. Mỗi chú thích là 1 JSON Object gồm:\n"
             f"   - target_bullet_id: Mã ID chính xác từ danh sách trên (ví dụ 'exp-0-b-0' hoặc 'proj-0-b-0')\n"
             f"   - target_phrase: Cụm từ cụ thể chính xác xuất hiện trong dòng đó cần nhận xét\n"
             f"   - sentiment: 'good' (khen ngợi điểm sáng, số liệu tốt, công nghệ mạnh) | 'bad' (từ ngữ sáo rỗng, sai sót, cần sửa) | 'warning' (thiếu thông tin, thiếu số đo định lượng/metrics, mốc thời gian chưa rõ)\n"
@@ -893,7 +957,7 @@ class CvGrader:
 
         for attempt in range(2):
             try:
-                raw = api_llm_client.generate(prompt, temperature=TEMP_EVALUATE if attempt == 0 else 0.0, max_tokens=1024, format_json=True)
+                raw = api_llm_client.generate(prompt, temperature=TEMP_EVALUATE if attempt == 0 else 0.0, max_tokens=2048, format_json=True)
                 parsed = extract_json_payload(raw, expected_type=dict)
                 if parsed and isinstance(parsed, dict):
                     d1 = float(parsed.get("d1_experience_context_score", 14.0))
@@ -923,7 +987,7 @@ class CvGrader:
                             if isinstance(a, dict) and "target_bullet_id" in a and "target_phrase" in a:
                                 a_type = str(a.get("annotation_type", "circle"))
                                 a_sent = str(a.get("sentiment", "bad"))
-                                if a_sent not in ["good", "bad"]:
+                                if a_sent not in ["good", "bad", "warning"]:
                                     a_sent = "good" if a_type == "checkmark" else "bad"
                                 clean_anns.append(Stage2RawAnnotation(
                                     target_bullet_id=str(a["target_bullet_id"]),
