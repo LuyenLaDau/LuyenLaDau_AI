@@ -423,6 +423,8 @@ class CvGrader:
             return None
 
         clean_base = re.sub(r'\(.*?\)', '', clean_lower).strip()
+        if re.search(r'\b(?:education|học vấn)\b', clean_lower) and re.search(r'\b(?:certifications?|chứng chỉ)\b', clean_lower):
+            return 'education'
         for sec_type, titles in self.STANDALONE_TITLES.items():
             if clean_lower in titles or clean_base in titles:
                 return sec_type
@@ -759,24 +761,35 @@ class CvGrader:
                     ))
 
             elif sec_type == 'education':
-                edu_degree = "Kỹ sư Phần mềm (Software Engineering)"
-                edu_school = "Industrial University of Ho Chi Minh City"
-                edu_period = "2022 - 2027 (Expected)"
+                edu_degree = ""
+                edu_school = ""
+                edu_period = ""
                 edu_details: List[str] = []
 
                 for l in slines:
-                    if any(yr in l for yr in ['2022', '2023', '2024', '2025', '2026', '2027']) and not edu_period:
-                        edu_period = l
-                    elif "gpa" in l.lower() or "scholarship" in l.lower() or "top" in l.lower():
-                        edu_details.append(l)
-                    elif not edu_school and ("university" in l.lower() or "đại học" in l.lower()):
-                        edu_school = l
+                    clean_l = l.lstrip('-*• ').strip()
+                    if not clean_l:
+                        continue
+                    # Language scores often appear inside a combined education/certifications section.
+                    if re.search(r'\b(?:TOEIC|IELTS|TOEFL|JLPT|VSTEP|Cambridge)\b', clean_l, re.IGNORECASE):
+                        certifications_list.append(CvCertificationItem(name=clean_l))
+                    elif re.match(r'^(?:major|degree|bachelor|ngành|chuyên ngành|bằng cấp)\s*:', clean_l, re.IGNORECASE):
+                        edu_degree = clean_l.split(':', 1)[1].strip()
+                    elif not edu_school and re.search(r'\b(?:university|college|institute)\b|đại học|cao đẳng', clean_l, re.IGNORECASE):
+                        edu_school = re.split(r'\s+(?=\d{4}\s*[-–])', clean_l, maxsplit=1)[0].rstrip('| ').strip()
+                        period_match = re.search(r'\b\d{4}\s*[-–]\s*\d{4}(?:\s*\([^)]*\))?', clean_l)
+                        if period_match:
+                            edu_period = period_match.group(0)
+                    elif not edu_period and re.search(r'\b\d{4}\s*[-–]\s*\d{4}\b', clean_l):
+                        edu_period = clean_l
+                    else:
+                        edu_details.append(clean_l)
 
                 item = CvEducationItem(
                     degree=edu_degree,
                     school=edu_school,
                     period=edu_period,
-                    details=" • ".join(edu_details) if edu_details else "GPA: 3.46/4.0 • Học bổng xuất sắc"
+                    details=" • ".join(edu_details)
                 )
                 education_list.append(item)
                 if not primary_education.school:
@@ -841,10 +854,20 @@ class CvGrader:
         job_description: str
     ) -> Stage2RawOutput:
         bullet_lines = "\n".join([f"- [{b_id}]: {text}" for b_id, text in list(bullet_map.items())[:20]])
+        education_lines = [
+            f"- Trường: {item.school}; Ngành/bằng cấp: {item.degree}; Thời gian: {item.period}; Chi tiết: {item.details}"
+            for item in structured_cv.education_list
+        ]
+        certification_lines = [f"- {item.name}" for item in structured_cv.certifications]
+        education_evidence = "\n".join(education_lines) or "- CV không có mục học vấn được trích xuất"
+        certification_evidence = "\n".join(certification_lines) or "- CV không có dòng chứng chỉ/điểm ngoại ngữ được trích xuất"
 
         prompt = (
             f"Bạn là Giảng viên / Senior Tech Lead chấm điểm CV chi tiết cho vị trí: {target_role}.\n"
-            f"Mô tả công việc (JD): {job_description[:800]}\n\n"
+            f"Mô tả công việc (JD): {job_description[:4000]}\n\n"
+            f"Bằng chứng học vấn trong CV:\n{education_evidence}\n"
+            f"Bằng chứng chứng chỉ/điểm ngoại ngữ trong CV:\n{certification_evidence}\n"
+            f"Chỉ nhận xét dựa trên bằng chứng CV ở trên. Phân biệt điểm thi ghi trong CV với chứng chỉ đã xác minh; không nói CV thiếu một mục đã được ghi rõ.\n\n"
             f"Danh sách các dòng kinh nghiệm & dự án của ứng viên kèm ID:\n"
             f"{bullet_lines}\n\n"
             f"Hãy chấm điểm 4 tiêu chí năng lực (từ 0.0 đến 20.0 điểm) và tạo 2-4 chú thích đỏ/xanh (Red/Green pen annotations):\n"
@@ -881,6 +904,15 @@ class CvGrader:
                     extra_harvested_anns: List[Stage2RawAnnotation] = []
                     d1_fb = self._sanitize_feedback_text(parsed.get("d1_feedback"), "Kinh nghiệm thực tế phù hợp tương đối với vị trí ứng tuyển.", extra_harvested_anns)
                     d2_fb = self._sanitize_feedback_text(parsed.get("d2_feedback"), "Nền tảng học vấn và đào tạo đáp ứng yêu cầu.", extra_harvested_anns)
+                    toeic_entries = [item.name for item in structured_cv.certifications if re.search(r'\bTOEIC\b', item.name, re.IGNORECASE)]
+                    missing_toeic_claim = re.search(
+                        r'(?:không|chưa)\s+(?:có|đề cập|ghi|nêu|thấy|cung cấp|liệt kê)[^.\n]{0,80}\bTOEIC\b'
+                        r'|thiếu[^.\n]{0,80}\bTOEIC\b'
+                        r'|\bTOEIC\b[^.\n]{0,50}(?:không|chưa)\s+(?:có|được đề cập|được ghi|được nêu)',
+                        d2_fb, re.IGNORECASE
+                    )
+                    if toeic_entries and missing_toeic_claim:
+                        d2_fb = f"CV ghi {toeic_entries[0]}. Cần đối chiếu điểm này với yêu cầu JD và xác minh chứng chỉ nếu vị trí yêu cầu."
                     d3_fb = self._sanitize_feedback_text(parsed.get("d3_feedback"), "Dự án thể hiện kỹ năng áp dụng thực tiễn khá tốt.", extra_harvested_anns)
                     d4_fb = self._sanitize_feedback_text(parsed.get("d4_feedback"), "Thể hiện thái độ học hỏi và định hướng phát triển rõ ràng.", extra_harvested_anns)
 
