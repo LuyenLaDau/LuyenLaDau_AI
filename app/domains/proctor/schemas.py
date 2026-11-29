@@ -3,7 +3,7 @@ from pydantic import BaseModel, Field
 
 
 class ProctorConfigModel(BaseModel):
-    score_threshold: float = Field(0.65, description="Ngưỡng tin cậy nhận diện khuôn mặt")
+    score_threshold: float = Field(0.5, description="Ngưỡng tin cậy nhận diện khuôn mặt")
     nms_threshold: float = Field(0.3, description="Ngưỡng NMS")
     max_edge_yunet: int = Field(640, description="Kích thước cạnh tối đa nạp vào YuNet")
     max_pose_angle: float = Field(30.0, description="Góc quay đầu tối đa cho phép (độ)")
@@ -36,6 +36,7 @@ class ImageQualityData(BaseModel):
     face_luminance: float = 0.0
     is_backlight: bool = False
     backlight_diff: float = 0.0
+    is_overexposed: bool = False
 
 
 class ActiveAlertItem(BaseModel):
@@ -55,8 +56,10 @@ class ProctorFrameResponse(BaseModel):
     pose: HeadPoseData = Field(default_factory=HeadPoseData)
     quality: ImageQualityData = Field(default_factory=ImageQualityData)
     active_alerts: List[ActiveAlertItem] = []
+    instant_violations: Dict[str, str] = Field(default_factory=dict)
     penalty_occurred: bool = False
     penalty_deduction: float = 0.0
+    penalty_events: List[Dict[str, Any]] = Field(default_factory=list)
     current_integrity_score: float = 100.0
     total_penalties_count: int = 0
     frame_size: List[int] = [0, 0]
@@ -68,14 +71,20 @@ class ProctorAuditIncident(BaseModel):
     rule: str
     message: str
     duration: float
+    deduction: float = 0.0
     integrity_score_at_time: float
 
 
 class ProctorAuditReport(BaseModel):
     session_duration_seconds: float
+    monitoring_available: bool = False
+    monitoring_complete: bool = False
+    monitoring_gap_seconds: float = 0.0
     total_warnings: int
     total_penalties: int
     final_integrity_score: float
     violations_breakdown: Dict[str, int]
+    deductions_breakdown: Dict[str, float] = Field(default_factory=dict)
     conduct_rating: str  # 'XUẤT SẮC' | 'ĐẠT CHUẨN' | 'CẦN CHÚ Ý'
     recent_incidents: List[ProctorAuditIncident]
+    incidents: List[ProctorAuditIncident] = Field(default_factory=list)

@@ -107,6 +107,31 @@ def test_silence_does_not_generate_hallucinated_words(monkeypatch):
     service.runner.transcribe_waveform.assert_not_called()
 
 
+@pytest.mark.parametrize("signal", [
+    np.full(16000, 0.003, dtype=np.float32),
+    np.pad(np.full(1600, 0.1, dtype=np.float32), (0, 14400)),
+])
+def test_low_noise_and_brief_sound_do_not_reach_whisper(monkeypatch, signal):
+    service, _ = service_with_decoded_audio(monkeypatch, 1)
+    def decode(command, **kwargs):
+        sf.write(command[-1], signal, 16000)
+    monkeypatch.setattr("app.domains.stt.service.subprocess.run", decode)
+    assert service.transcribe(b"audio")["text"] == ""
+    service.runner.transcribe_waveform.assert_not_called()
+
+
+def test_long_room_silence_is_trimmed_around_speech(monkeypatch):
+    service, _ = service_with_decoded_audio(monkeypatch, 5)
+    signal = np.zeros(5 * 16000, dtype=np.float32)
+    signal[2 * 16000:3 * 16000] = 0.1
+    def decode(command, **kwargs):
+        sf.write(command[-1], signal, 16000)
+    monkeypatch.setattr("app.domains.stt.service.subprocess.run", decode)
+    result = service.transcribe(b"audio")
+    assert result["text"]
+    assert len(service.runner.transcribe_waveform.call_args.args[0]) < 2 * 16000
+
+
 def test_duration_limit_releases_worker_and_removes_audio(monkeypatch):
     service, paths = service_with_decoded_audio(monkeypatch, 121)
     with pytest.raises(ValueError, match="duration"):

@@ -350,6 +350,7 @@ def main(argv=None):
             timings = [{**r, **{key:float(r[key]) for key in ('detect_ms','pipeline_ms','io_pipeline_write_ms')}} for r in csv.DictReader(stream)]
     else:
         args.output.mkdir(parents=True, exist_ok=False)
+        benchmark_config = ProctorConfigModel(score_threshold=0.65)
         config = {'status':'running', 'created_utc':datetime.now(timezone.utc).isoformat(),
                   'images':len(records), 'faces':sum(len(r['ellipses']) for r in records),
                   'full_fddb':len(records)==2845, 'selected_images':[r['name'] for r in records],
@@ -358,16 +359,16 @@ def main(argv=None):
                   'processor':platform.processor(), 'opencv':cv2.__version__, 'numpy':np.__version__,
                   'opencv_threads':cv2.getNumThreads(), 'opencv_engine_env':os.environ.get('OPENCV_FORCE_DNN_ENGINE'),
                   'detector_backend':'application defaults (not forced by benchmark)',
-                  'application_config':ProctorConfigModel().model_dump(), 'roc_floor':0.05,
+                  'application_config':benchmark_config.model_dump(), 'roc_floor':0.05,
                   'warmup':args.warmup, 'timing_repeats':args.timing_repeats,
                   'provenance':[json.loads(p.read_text()) for p in args.dataset.glob('*.provenance.json')]}
         write_json(args.output/'config.json', config)
         (args.output/'opencv-build.txt').write_text(cv2.getBuildInformation(), encoding='utf-8')
         with (args.output/'environment.lock.txt').open('w') as environment:
             subprocess.run([sys.executable, '-m', 'pip', 'freeze'], stdout=environment, check=True)
-        engine = FaceProctorEngine(model_path=str(args.model))
+        engine = FaceProctorEngine(config=benchmark_config, model_path=str(args.model))
         if (engine.config.score_threshold, engine.config.nms_threshold, engine.config.max_edge_yunet) != (0.65, 0.3, 640):
-            raise ValueError('Application defaults changed; update the protocol/report before running')
+            raise ValueError('The fixed FDDB benchmark protocol changed')
         initial = read_image(records[0])
         for _ in range(args.warmup):
             detect(engine, initial)
