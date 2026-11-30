@@ -59,6 +59,3 @@ LLM_PROVIDER_LOCAL: str = "local"      # Local Ollama (Llama 3.2 3B / Fine-tuned
 LLM_PROVIDER_CLOUD: str = "cloud"      # Cloud Groq API (Qwen 3.8 27B / 128k context)
 # Thay đổi trực tiếp hằng số này: đặt LLM_PROVIDER_CLOUD để chạy Full Cloud AI, hoặc LLM_PROVIDER_LOCAL để chạy Edge AI
 ACTIVE_LLM_PROVIDER: str = LLM_PROVIDER_CLOUD
-
-
-
