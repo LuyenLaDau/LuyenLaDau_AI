@@ -11,6 +11,8 @@ import threading
 from collections import defaultdict
 from urllib.parse import parse_qs
 
+import httpx
+from fastapi import HTTPException
 from app.common.config import settings
 from app.common.redis_client import get_redis
 
@@ -22,7 +24,7 @@ def _decode_urlsafe(value: str) -> bytes:
     return decoded
 
 
-def verify_ticket(token: str) -> dict | None:
+def _ticket_claims(token: str) -> dict | None:
     """Verify the HMAC-SHA256 ticket emitted by the Java AiAccessService."""
     if len(settings.INTERNAL_API_KEY) < 32 or len(token) > 4096:
         return None
@@ -34,7 +36,7 @@ def verify_ticket(token: str) -> dict | None:
         claims = json.loads(_decode_urlsafe(body))
         if not isinstance(claims, dict):
             return None
-        if not isinstance(claims.get("owner_id"), int) or isinstance(claims["owner_id"], bool):
+        if not isinstance(claims.get("owner_id"), int) or isinstance(claims["owner_id"], bool) or claims["owner_id"] < 1:
             return None
         if not isinstance(claims.get("session_id"), str) or not claims["session_id"]:
             return None
@@ -49,6 +51,52 @@ def verify_ticket(token: str) -> dict | None:
         return None
 
 
+def secret() -> bytes:
+    key = settings.INTERNAL_API_KEY
+    if not key or len(key) < 32 or key == "internal-secret-key":
+        raise HTTPException(503, "AI authentication is not configured")
+    return key.encode("utf-8")
+
+
+def internal_access(headers) -> bool:
+    supplied = headers.get("x-internal-api-key", "")
+    return bool(supplied) and hmac.compare_digest(supplied.encode(), secret())
+
+
+def verify_ticket(token: str, purposes=("preview", "interview")) -> dict:
+    claims = _ticket_claims(token)
+    if claims is None or claims["purpose"] not in purposes:
+        raise HTTPException(401, "Invalid or expired AI access ticket")
+    return claims
+
+
+def bearer_token(headers, query) -> str:
+    auth = headers.get("authorization", "")
+    return auth[7:] if auth.lower().startswith("bearer ") else query.get("token", "")
+
+
+async def require_media_access(claims: dict):
+    """Recheck persisted policy so already-issued tickets cannot bypass AI suspension."""
+    try:
+        owner = int(claims["owner_id"])
+        if owner < 1:
+            raise ValueError("Invalid owner")
+        async with httpx.AsyncClient(timeout=3.0, follow_redirects=False) as client:
+            response = await client.get(
+                settings.BACKEND_INTERNAL_URL.rstrip("/") + f"/internal/ai-access/{owner}",
+                headers={"X-Internal-API-Key": secret().decode("utf-8")},
+            )
+        if response.status_code == 200 and response.json().get("allowed") is True:
+            return
+        if response.status_code == 200 and response.json().get("allowed") is False:
+            raise HTTPException(403, "AI access is disabled for this account or system")
+    except HTTPException:
+        raise
+    except Exception:
+        pass
+    raise HTTPException(503, "AI access could not be verified; please retry")
+
+
 def _header(scope: dict, name: bytes) -> str:
     for key, value in scope.get("headers", []):
         if key.lower() == name:
@@ -60,7 +108,7 @@ class AiAccessMiddleware:
     PUBLIC_PATHS = {"/", "/health/live", "/health/ready"}
     PREVIEW_PATHS = {
         "/mock-interview/persona-voice-preview", "/mock-interview/voice-preview",
-        "/mock-interview/tts-stream", "/mock-interview/tts-audio", "/proctor/config",
+        "/mock-interview/tts-stream", "/mock-interview/tts-audio", "/mock-interview/tts", "/proctor/config",
     }
     CV_PATHS = {"/evaluate/cv", "/cv/rate", "/mock-interview/parse-cv", "/cv/parse"}
 
@@ -100,7 +148,7 @@ class AiAccessMiddleware:
 
     async def _reject(self, scope, send, status: int, detail: str):
         if scope["type"] == "websocket":
-            await send({"type": "websocket.close", "code": 1008})
+            await send({"type": "websocket.close", "code": 4401})
             return
         body = json.dumps({"detail": detail}).encode()
         await send({"type": "http.response.start", "status": status,
@@ -113,20 +161,22 @@ class AiAccessMiddleware:
             await self.app(scope, receive, send)
             return
         path = scope.get("path", "")
-        if scope["type"] == "http" and (path in self.PUBLIC_PATHS or scope.get("method") == "OPTIONS"):
+        public_docs = settings.ENVIRONMENT not in {"prod", "production"} and path in {"/docs", "/redoc", "/openapi.json"}
+        if scope["type"] == "http" and (path in self.PUBLIC_PATHS or public_docs or scope.get("method") == "OPTIONS"):
             await self.app(scope, receive, send)
             return
 
         internal = _header(scope, b"x-internal-api-key")
-        if len(settings.INTERNAL_API_KEY) >= 32 and internal and hmac.compare_digest(internal, settings.INTERNAL_API_KEY):
+        if len(settings.INTERNAL_API_KEY) >= 32 and internal and hmac.compare_digest(internal.encode("utf-8"), settings.INTERNAL_API_KEY.encode("utf-8")):
             claims = {"purpose": "internal"}
         else:
-            if path.startswith("/stt/"):
+            query = parse_qs(scope.get("query_string", b"").decode("latin-1"))
+            # Backend owns business calls; browser tickets only authorize media.
+            if path not in self.PREVIEW_PATHS and path != "/ws/proctor":
                 await self._reject(scope, send, 401, "Internal authentication required")
                 return
             authorization = _header(scope, b"authorization")
             token = authorization[7:] if authorization.lower().startswith("bearer ") else ""
-            query = parse_qs(scope.get("query_string", b"").decode("latin-1"))
             if scope["type"] == "websocket":
                 protocols = scope.get("subprotocols")
                 if protocols is None:
@@ -134,26 +184,22 @@ class AiAccessMiddleware:
                 if len(protocols) == 2 and protocols[0] == "ai-ticket":
                     token = protocols[1]
                     scope.setdefault("state", {})["ai_subprotocol"] = "ai-ticket"
-            claims = verify_ticket(token)
-            if claims is None:
-                await self._reject(scope, send, 401, "AI access ticket required")
+                elif not token:
+                    token = query.get("token", [""])[0]
+            try:
+                claims = verify_ticket(token)
+                if path == "/ws/proctor":
+                    calibration = query.get("mode") == ["calibration"]
+                    if claims["purpose"] != ("preview" if calibration else "interview"):
+                        raise HTTPException(403, "Ticket purpose is not allowed")
+                    if not calibration and query.get("session_id", [""])[0] != claims["session_id"]:
+                        raise HTTPException(403, "Session does not match ticket")
+                await require_media_access(claims)
+            except HTTPException as error:
+                await self._reject(scope, send, error.status_code, error.detail)
                 return
-            if claims["purpose"] == "preview":
-                is_calibration = path == "/ws/proctor" and query.get("mode") == ["calibration"]
-                if path not in self.PREVIEW_PATHS and not is_calibration:
-                    await self._reject(scope, send, 403, "Ticket purpose is not allowed")
-                    return
-            if path in {"/proctor/reset", "/proctor/audit-report", "/ws/proctor"}:
-                session = query.get("session_id", [""])[0]
-                if not (path == "/ws/proctor" and query.get("mode") == ["calibration"]):
-                    if session != claims["session_id"]:
-                        await self._reject(scope, send, 403, "Session does not match ticket")
-                        return
 
         scope.setdefault("state", {})["ai_claims"] = claims
-        if path == "/proctor/reset" and claims.get("purpose") != "internal":
-            await self._reject(scope, send, 403, "Internal authentication required")
-            return
         owner = str(claims.get("owner_id", "internal"))
         try:
             allowed = self._within_quota(owner, path)

@@ -1,21 +1,53 @@
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from typing import List, Tuple
-from pydantic import model_validator
+from app.common.constants import ACTIVE_LLM_PROVIDER, LLM_PROVIDER_LOCAL, LLM_PROVIDER_CLOUD
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
     ENVIRONMENT: str = "development"
     LOG_LEVEL: str = "INFO"
 
-    # AI API Configuration (Groq / OpenAI-compatible)
+    # LLM Provider: 'local' (Ollama Llama 3.2 3B) hoặc 'cloud' (Groq Qwen 3.8 27B)
+    # Tự động đồng bộ với hằng số ACTIVE_LLM_PROVIDER tại app/common/constants.py
+    LLM_PROVIDER: str = ACTIVE_LLM_PROVIDER
+
+    # AI API Configuration (Groq / OpenAI-compatible Cloud)
     AI_API_KEY: str = ""
     AI_API_URL: str = "https://api.groq.com/openai/v1/chat/completions"
     AI_MODEL: str = "qwen/qwen3.8-27b"
     MODEL_VERSION: str = "qwen-3.8-api"
-    CORS_ALLOWED_ORIGINS: str = "http://localhost:5173"
+
+    # Ollama & Local LLM Configuration (Llama 3.2 3B / Fine-tuned LoRA)
+    OLLAMA_HOST: str = "http://localhost:11434"
+    OLLAMA_MODEL_NAME: str = "llama3.2:3b"
+    BASE_MODEL_NAME: str = "meta-llama/Llama-3.2-3B-Instruct"
+    OLLAMA_NUM_CTX: int = 8192  # Cấp 8,192 tokens cho Ollama thay vì 2,048 mặc định
+
+    # Hybrid Edge-Cloud Rolling Memory Configuration
+    ENABLE_HYBRID_MEMORY: bool = True
+    HYBRID_MEMORY_RECENT_TURNS: int = 4
+    HYBRID_MEMORY_TRIGGER_THRESHOLD: int = 5
+    MEMORY_TTL_SECONDS: int = 7200
+    MEMORY_MAX_SESSIONS: int = 1000
+    INTERNAL_API_KEY: str = ""
+    BACKEND_INTERNAL_URL: str = "http://localhost:8080"
+    CORS_ALLOWED_ORIGINS: str = "http://localhost:5173,http://localhost:3000"
+    MAX_UPLOAD_BYTES: int = 10485760
+    CLOUD_CONTEXT_TOKENS: int = 32768
+
+
+    # Fine-Tuning LoRA Hyperparameters & Adapter Path
+    SFT_ADAPTER_PATH: str = "d:/KLTN/Code/models/sft_adapter"
+    DPO_ADAPTER_PATH: str = "d:/KLTN/Code/models/dpo_adapter"
+    LORA_R: int = 16
+    LORA_ALPHA: int = 32
+    LORA_DROPOUT: float = 0.05
+    DPO_BETA: float = 0.1
+
 
     # Vector DB / pgvector
     DATABASE_URL: str = "postgresql://postgres:password@localhost:5432/kltn_vector_db"
+    VECTOR_SCHEMA_AUTOCREATE: bool = True
     REDIS_HOST: str = ""
     REDIS_PASSWORD: str = ""
 
@@ -25,7 +57,6 @@ class Settings(BaseSettings):
     NLI_MODEL_NAME_EN: str = "cross-encoder/nli-deberta-v3-base"
     NLI_MODEL_REVISION: str = "6c749ce3425cd33b46d187e45b92bbf96ee12ec7"
     HF_TOKEN: str = ""
-    INTERNAL_API_KEY: str = ""
     AI_HEAVY_CONCURRENCY: int = 8
     AI_CV_CONCURRENCY: int = 2
     AI_TTS_CONCURRENCY: int = 2
@@ -34,24 +65,6 @@ class Settings(BaseSettings):
     STT_MODEL_REVISION: str = "973afd24965f72e36ca33b3055d56a652f456b4d"
     STT_AUTO_DETECT_LANGUAGE: bool = True
     STT_FFMPEG: str = "ffmpeg"
-
-    @model_validator(mode="after")
-    def validate_production(self):
-        if self.ENVIRONMENT == "production":
-            if len(self.INTERNAL_API_KEY) < 32:
-                raise ValueError("INTERNAL_API_KEY must have at least 32 characters")
-            if not self.AI_API_KEY.strip() or not self.AI_MODEL.strip():
-                raise ValueError("AI_API_KEY and AI_MODEL are required in production")
-            if not self.AI_API_URL.startswith("https://"):
-                raise ValueError("AI_API_URL must use HTTPS in production")
-            if not self.DATABASE_URL or "postgres:password@" in self.DATABASE_URL:
-                raise ValueError("Set a non-default DATABASE_URL in production")
-            if not self.REDIS_HOST or not self.REDIS_PASSWORD:
-                raise ValueError("REDIS_HOST and REDIS_PASSWORD are required in production")
-            origins = [value.strip() for value in self.CORS_ALLOWED_ORIGINS.split(",")]
-            if not origins or any(not value.startswith("https://") for value in origins):
-                raise ValueError("CORS_ALLOWED_ORIGINS must contain HTTPS origins")
-        return self
 
     # Composite Evaluation Weights
     WEIGHT_LLM_JUDGE: float = 0.60

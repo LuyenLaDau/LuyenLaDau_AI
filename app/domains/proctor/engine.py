@@ -5,6 +5,7 @@ and image quality checks (blur, underexposure, backlight).
 """
 
 import os
+import hashlib
 import math
 import time
 import logging
@@ -14,6 +15,7 @@ import numpy as np
 
 from app.domains.proctor.schemas import ProctorConfigModel
 from app.domains.proctor.tracker import TwoStageViolationTracker
+from app.domains.proctor.tracker import VIOLATION_VIETNAMESE_MESSAGES
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +29,7 @@ class FaceProctorEngine:
             # Look in LuyenLaDau_AI/models first
             base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(__file__))))
             candidate_paths = [
+                os.path.join(os.path.dirname(__file__), "assets", "face_detection_yunet_2023mar.onnx"),
                 os.path.join(base_dir, "models", "face_detection_yunet_2023mar.onnx"),
                 os.path.join(base_dir, "face_detection_yunet_2023mar.onnx"),
                 os.path.join(os.path.dirname(__file__), "face_detection_yunet_2023mar.onnx"),
@@ -43,6 +46,9 @@ class FaceProctorEngine:
             )
 
         self.model_path = model_path
+        with open(self.model_path, "rb") as model_file:
+            if hashlib.sha256(model_file.read()).hexdigest() != "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4":
+                raise RuntimeError("YuNet model checksum mismatch")
         self.detector = cv2.FaceDetectorYN.create(
             model=self.model_path,
             config="",
@@ -274,6 +280,8 @@ class FaceProctorEngine:
             # Hand/palm over eyes turns eye patches into uniform skin (< 8.0)
             if r_std < 8.0 and l_std < 8.0:
                 return True, "Vùng mắt bị che khuất"
+            if min(r_std, l_std) < 7.0 and max(r_std, l_std) > 14.0:
+                return True, "Một mắt có thể đang bị che — Vui lòng để lộ cả hai mắt"
 
         # 5. Mask / Cloth check (HSV skin ratio check)
         hsv_face = cv2.cvtColor(face_roi, cv2.COLOR_BGR2HSV)
@@ -331,7 +339,9 @@ class FaceProctorEngine:
             mean_bg_lum = mean_frame_lum
 
         is_underexposed = (mean_face_lum < self.config.underexposure_threshold)
-        is_overexposed = (mean_face_lum > self.config.overexposure_threshold)
+        face_brightness = face_roi_gray if primary_face is not None and face_roi_gray.size else eval_gray
+        clipped_ratio = float(np.mean(face_brightness >= 245)) if face_brightness.size else 0.0
+        is_overexposed = mean_face_lum > self.config.overexposure_threshold or clipped_ratio > 0.25
 
         # Backlight: background is bright while face is dark
         is_backlight = (
@@ -342,7 +352,8 @@ class FaceProctorEngine:
         return {
             "blur": (is_blurred, round(blur_val, 1)),
             "underexposure": (is_underexposed, round(mean_face_lum, 1)),
-            "backlight": (is_backlight or is_overexposed, round(mean_bg_lum - mean_face_lum, 1))
+            "backlight": (is_backlight, round(mean_bg_lum - mean_face_lum, 1)),
+            "overexposure": (is_overexposed, round(mean_face_lum, 1)),
         }
 
     def process_frame(
@@ -387,16 +398,25 @@ class FaceProctorEngine:
                     for pt in landmarks_scaled
                 ]
 
+                if bbox_orig[2] < 24 or bbox_orig[3] < 24:
+                    continue
                 detected_faces.append({
                     "bbox": bbox_orig,
                     "landmarks": landmarks_orig,
                     "score": round(score, 3)
                 })
 
-        # Sort faces by bounding box area (largest first)
+        # Keep every plausible detection for the second-person rule.
         detected_faces.sort(key=lambda f: f["bbox"][2] * f["bbox"][3], reverse=True)
         num_faces = len(detected_faces)
-        primary_face = detected_faces[0] if num_faces > 0 else None
+        primary_face = None
+        if detected_faces:
+            largest_area = detected_faces[0]["bbox"][2] * detected_faces[0]["bbox"][3]
+            candidates = [face for face in detected_faces if face["bbox"][2] * face["bbox"][3] >= largest_area * 0.4]
+            primary_face = min(candidates, key=lambda face: (
+                ((face["bbox"][0] + face["bbox"][2] / 2 - orig_w / 2) / orig_w) ** 2
+                + ((face["bbox"][1] + face["bbox"][3] / 2 - orig_h / 2) / orig_h) ** 2
+            ))
 
         # 3. Violation checks
         instant_violations = {
@@ -407,8 +427,10 @@ class FaceProctorEngine:
             "head_pose": False,
             "underexposure": False,
             "backlight": False,
+            "overexposure": False,
             "blur": False
         }
+        details = {}
 
         pose_info = {"yaw": 0.0, "pitch": 0.0, "roll": 0.0}
 
@@ -426,17 +448,30 @@ class FaceProctorEngine:
             if (fx < margin) or (fy < margin) or (fx + fw > orig_w - margin) or (fy + fh > orig_h - margin):
                 instant_violations["out_of_bounds"] = True
 
-            # First: check face occlusion & hand coverage
-            is_occ, occ_msg = self.check_face_occlusion(
-                frame, primary_face["bbox"], primary_face["landmarks"]
+            # Inspect image quality before using texture to classify occlusion.
+            quality_res = self.check_image_quality(frame, primary_face)
+            points = primary_face["landmarks"]
+            tolerance_x, tolerance_y = max(3, fw * 0.05), max(3, fh * 0.05)
+            landmarks_valid = len(points) == 5 and all(
+                fx - tolerance_x <= px <= fx + fw + tolerance_x
+                and fy - tolerance_y <= py <= fy + fh + tolerance_y
+                and 0 <= px < orig_w and 0 <= py < orig_h
+                for px, py in points
             )
+            if instant_violations["out_of_bounds"]:
+                is_occ, occ_msg = False, ""
+            elif not landmarks_valid:
+                is_occ, occ_msg = True, "Không xác định đủ 5 điểm trên khuôn mặt — Vui lòng để lộ cả hai mắt, mũi và miệng"
+            elif quality_res["underexposure"][0] or quality_res["overexposure"][0] or quality_res["blur"][0]:
+                is_occ, occ_msg = False, ""
+            else:
+                is_occ, occ_msg = self.check_face_occlusion(frame, primary_face["bbox"], points)
             if is_occ:
                 instant_violations["occlusion"] = True
+                details["occlusion"] = occ_msg
 
             # Second: estimate head pose
-            yaw, pitch, roll = self.estimate_head_pose(
-                primary_face["landmarks"], orig_w, orig_h
-            )
+            yaw, pitch, roll = self.estimate_head_pose(points, orig_w, orig_h) if landmarks_valid else (0.0, 0.0, 0.0)
             pose_info = {
                 "yaw": round(yaw, 1),
                 "pitch": round(pitch, 1),
@@ -445,19 +480,23 @@ class FaceProctorEngine:
 
             # PRIORITY GATING: If face is occluded or hand covers face, DO NOT trigger head_pose warning!
             # Distorted landmarks artificially inflate SolvePnP angles.
-            if not is_occ:
+            if not is_occ and not instant_violations["out_of_bounds"] and not quality_res["blur"][0] and not quality_res["overexposure"][0]:
                 max_angle = self.config.max_pose_angle
                 if (abs(yaw) > max_angle) or (abs(pitch) > max_angle) or (abs(roll) > max_angle):
                     instant_violations["head_pose"] = True
 
         # 4. Check environmental quality
-        quality_res = self.check_image_quality(frame, primary_face)
-        instant_violations["blur"] = quality_res["blur"][0]
+        if primary_face is None:
+            quality_res = self.check_image_quality(frame, None)
+        instant_violations["blur"] = primary_face is not None and quality_res["blur"][0] and not (
+            quality_res["underexposure"][0] or quality_res["overexposure"][0]
+        )
         instant_violations["underexposure"] = quality_res["underexposure"][0]
         instant_violations["backlight"] = quality_res["backlight"][0]
+        instant_violations["overexposure"] = quality_res["overexposure"][0]
 
         # 5. Two-Stage Violation Tracker (Warning / Penalty)
-        tracker_res = active_tracker.update(instant_violations, now=timestamp)
+        tracker_res = active_tracker.update(instant_violations, now=timestamp, details=details)
 
         return {
             "status": tracker_res["status"],
@@ -472,11 +511,17 @@ class FaceProctorEngine:
                 "is_underexposed": quality_res["underexposure"][0],
                 "face_luminance": quality_res["underexposure"][1],
                 "is_backlight": quality_res["backlight"][0],
-                "backlight_diff": quality_res["backlight"][1]
+                "backlight_diff": quality_res["backlight"][1],
+                "is_overexposed": quality_res["overexposure"][0]
+            },
+            "instant_violations": {
+                rule: details.get(rule) or VIOLATION_VIETNAMESE_MESSAGES[rule]
+                for rule, violating in instant_violations.items() if violating
             },
             "active_alerts": tracker_res["active_alerts"],
             "penalty_occurred": tracker_res["penalty_occurred"],
             "penalty_deduction": tracker_res["penalty_deduction"],
+            "penalty_events": tracker_res["penalty_events"],
             "current_integrity_score": tracker_res["current_integrity_score"],
             "total_penalties_count": tracker_res["total_penalties_count"],
             "frame_size": [orig_w, orig_h]

@@ -32,10 +32,13 @@ data/
 benchmarks/stt/artifacts/
 benchmarks
 
-# Version the face benchmark source without exposing other benchmark artifacts.
+# Version benchmark source without exposing datasets or generated artifacts.
 !/benchmarks/
 /benchmarks/*
 !/benchmarks/face/
+!/benchmarks/stt/
+/benchmarks/stt/*
+!/benchmarks/stt/*.py
 
 # Local documentation only: do not commit documents, including README files.
 *.[mM][dD]
@@ -95,3 +98,5 @@ __pycache__/
 *.py[cod]
 .venv*/
 *.log
+.coverage
+.coverage.*

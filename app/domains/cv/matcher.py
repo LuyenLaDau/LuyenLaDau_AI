@@ -1,13 +1,13 @@
 from typing import List, Dict, Any, Optional
-import torch
-import numpy as np
-from sentence_transformers import util
 
 def compute_bipartite_skill_coverage(
     jd_skills: List[str],
     cv_skills: List[str],
     embedding_engine: Optional[Any] = None
 ) -> Dict[str, Any]:
+    import torch
+    import numpy as np
+    from sentence_transformers import util
     """
     Computes bipartite max cosine similarity coverage between JD skills and CV skills.
     Returns:

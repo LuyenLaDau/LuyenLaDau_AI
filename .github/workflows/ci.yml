@@ -30,12 +30,11 @@ jobs:
       - name: Verify Python 3.11 startup
         run: docker run --rm --entrypoint python luyenladau-ai:ci -c 'from app.main import app; print(app.version)'
       - name: Run tests with production dependencies
-        # STT benchmark tests import benchmarks.stt, which is absent from this repository.
         run: |
           docker run --rm --user root \
             -v "$PWD:/workspace:ro" -w /workspace \
             --entrypoint sh luyenladau-ai:ci \
-            -c 'python -m pip install -q --no-cache-dir pytest==8.4.2 && python -m pytest -q -p no:cacheprovider --ignore-glob="tests/test_stt_*.py" tests'
+            -c 'python -m pip install -q --no-cache-dir pytest==8.4.2 && python -m pytest -q -p no:cacheprovider tests'
   deploy:
     if: github.event_name == 'push' && github.ref == 'refs/heads/prod'
     needs: [secrets, verify]

@@ -2,8 +2,11 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from app.common.config import settings
+from app.common.deployment import validate_deployment
 from app.common.access import AiAccessMiddleware
 from app.common.prefix import AiPrefixMiddleware
+from app.domains.stt.router import router as stt_router
+from app.common.llm.benchmark_trace import InterviewTraceMiddleware
 from app.domains.interview.router import (
     interview_router,
     ws_router,
@@ -13,30 +16,32 @@ from app.domains.interview.router import (
 )
 from app.domains.cv.router import cv_router
 from app.domains.proctor.router import proctor_router, ws_proctor_router
-from app.domains.stt.router import router as stt_router
-from app.common.llm.benchmark_trace import InterviewTraceMiddleware
+from app.routers.admin import router as admin_router
+from app.routers.knowledge import router as knowledge_router
 
 # FastAPI Microservice Entrypoint for AI Candidate Answer Evaluation, Mock Interview & CV Rating
+validate_deployment(settings)
 app = FastAPI(
+    docs_url=None if settings.ENVIRONMENT in {"prod", "production"} else "/docs",
+    redoc_url=None if settings.ENVIRONMENT in {"prod", "production"} else "/redoc",
+    openapi_url=None if settings.ENVIRONMENT in {"prod", "production"} else "/openapi.json",
     title="Luyện Là Đậu - AI Interview & CV Rating Microservice",
     description="Microservice AI cho Khóa Luận Tốt Nghiệp: Groq API (Qwen 3.8 / OpenAI-compatible), RAG, BERT Score, Answer Relevance, NLI DeBERTa, CV Rating, Anti-Fraud Face Proctoring.",
-    version="2.2.0",
-    docs_url=None if settings.ENVIRONMENT == "production" else "/docs",
-    redoc_url=None if settings.ENVIRONMENT == "production" else "/redoc",
-    openapi_url=None if settings.ENVIRONMENT == "production" else "/openapi.json",
+    version="2.2.0"
 )
 
+# Authenticate and bound requests before optional tracing buffers their content.
 app.add_middleware(InterviewTraceMiddleware)
 app.add_middleware(AiAccessMiddleware)
-# CORS is outermost so browser preflight requests do not require a ticket.
+
+# CORS middleware for Java Backend / React Frontend cross-origin calls
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[origin.strip() for origin in settings.CORS_ALLOWED_ORIGINS.split(",") if origin.strip()],
     allow_credentials=False,
-    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type"],
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
-# Last middleware is outermost: normalize the tunnel prefix before auth and routing.
 app.add_middleware(AiPrefixMiddleware)
 
 # Register Domain Routers
@@ -53,6 +58,8 @@ app.include_router(cv_router)
 # 3. Proctoring Domain
 app.include_router(proctor_router)
 app.include_router(ws_proctor_router)
+app.include_router(admin_router)
+app.include_router(knowledge_router)
 app.include_router(stt_router)
 
 
@@ -61,8 +68,24 @@ def root_health_check():
     return {
         "status": "online",
         "service": "AI Interview & CV Rating Microservice",
-        "version": "2.2.0",
+        "version": app.version,
         "architecture": "Domain-Driven Clean Architecture (interview, cv, common)"
+    }
+
+
+@app.get("/health/status")
+def internal_service_status():
+    from app.common.llm.client import api_llm_client
+    from app.common.ml.embeddings import embedding_engine
+    return {
+        "provider": "local" if api_llm_client.is_local else "cloud",
+        "model": api_llm_client.model,
+        "embedding_loaded": embedding_engine._model is not None,
+        "inference_tested": False,
+        "embedding_model": settings.EMBEDDING_MODEL_NAME,
+        "context_window": api_llm_client.get_context_window_info()["context_window"],
+        "hybrid_memory_enabled": settings.ENABLE_HYBRID_MEMORY,
+        "recent_turns": settings.HYBRID_MEMORY_RECENT_TURNS,
     }
 
 
@@ -81,7 +104,7 @@ def readiness():
     model_available = any(Path(path).is_file() for path in (
         project_root / "models" / "face_detection_yunet_2023mar.onnx",
         project_root / "face_detection_yunet_2023mar.onnx",
-        Path(__file__).resolve().parent / "domains" / "proctor" / "face_detection_yunet_2023mar.onnx",
+        Path(__file__).resolve().parent / "domains" / "proctor" / "assets" / "face_detection_yunet_2023mar.onnx",
     ))
     connection = vector_store.get_connection()
     database_available = connection is not None

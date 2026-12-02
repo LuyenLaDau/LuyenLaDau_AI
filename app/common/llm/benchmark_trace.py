@@ -36,7 +36,7 @@ def _redact(value):
 
 
 def enabled():
-    return settings.ENVIRONMENT != "production" and bool(os.environ.get("LLM_TRACE_DIR", "").strip())
+    return settings.ENVIRONMENT not in {"prod", "production"} and bool(os.environ.get("LLM_TRACE_DIR", "").strip())
 
 
 def emit(event, **fields):

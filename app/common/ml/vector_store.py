@@ -16,6 +16,8 @@ class VectorStoreManager:
         self.connection_url = connection_url
 
     def get_connection(self):
+        import psycopg2
+        from pgvector.psycopg2 import register_vector
         try:
             conn = psycopg2.connect(self.connection_url, connect_timeout=2)
             try:
@@ -28,6 +30,9 @@ class VectorStoreManager:
             return None
 
     def initialize_db(self):
+        if not settings.VECTOR_SCHEMA_AUTOCREATE:
+            return
+        from pgvector.psycopg2 import register_vector
         conn = self.get_connection()
         if not conn:
             return
@@ -50,7 +55,7 @@ class VectorStoreManager:
             # Create HNSW index for high-speed cosine vector search
             try:
                 cur.execute("""
-                    CREATE INDEX IF NOT EXISTS idx_doc_embeddings_hnsw 
+                    CREATE INDEX IF NOT EXISTS idx_doc_embeddings_hnsw
                     ON document_embeddings USING hnsw (embedding vector_cosine_ops);
                 """)
                 conn.commit()
@@ -62,6 +67,7 @@ class VectorStoreManager:
         """
         Fast batch insertion using psycopg2.extras.execute_values for high throughput.
         """
+        import psycopg2.extras
         conn = self.get_connection()
         if not conn:
             return
@@ -100,7 +106,7 @@ class VectorStoreManager:
         try:
             with conn.cursor() as cur:
                 where_clauses = []
-                params = [query_embedding, query_embedding]
+                params = [query_embedding]
 
                 if doc_type:
                     where_clauses.append("metadata->>'doc_type' = %s")
@@ -113,7 +119,7 @@ class VectorStoreManager:
                     params.append(f"%{level}%")
 
                 where_sql = ("WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
-                params.append(top_k)
+                params.extend([query_embedding, max(1, min(int(top_k), 20))])
 
                 sql = f"""
                     SELECT content, metadata, 1 - (embedding <=> %s::vector) AS similarity

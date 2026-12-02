@@ -1,6 +1,5 @@
-from transformers import AutoTokenizer, AutoModelForSequenceClassification
-import torch
 from typing import Dict, Any
+import threading
 from app.common.config import Config
 from app.common.rating import resolve_rating_floor_based
 
@@ -13,6 +12,7 @@ class NLIEngine:
         self.model_name = model_name
         self._tokenizer = None
         self._model = None
+        self._load_lock = threading.Lock()
 
     @property
     def tokenizer(self):
@@ -27,14 +27,20 @@ class NLIEngine:
         return self._model
 
     def _load_models(self):
-        print("Loading NLI model...")
-        self._tokenizer = AutoTokenizer.from_pretrained(self.model_name, revision=Config.NLI_MODEL_REVISION)
-        self._model = AutoModelForSequenceClassification.from_pretrained(
-            self.model_name, revision=Config.NLI_MODEL_REVISION, use_safetensors=True,
-        )
-        self._model.eval()
+        with self._load_lock:
+            if self._model is None:
+                self._load_models_locked()
+
+    def _load_models_locked(self):
+        from transformers import AutoTokenizer, AutoModelForSequenceClassification
+        print(f"Loading NLI Model: {self.model_name}...")
+        tokenizer = AutoTokenizer.from_pretrained(self.model_name, revision=Config.NLI_MODEL_REVISION)
+        model = AutoModelForSequenceClassification.from_pretrained(self.model_name, revision=Config.NLI_MODEL_REVISION, use_safetensors=True)
+        model.eval()
+        self._tokenizer, self._model = tokenizer, model
 
     def evaluate_hallucination(self, premise: str, hypothesis: str) -> Dict[str, Any]:
+        import torch
         inputs = self.tokenizer(premise, hypothesis, return_tensors="pt", truncation=True, max_length=512)
         with torch.no_grad():
             outputs = self.model(**inputs)

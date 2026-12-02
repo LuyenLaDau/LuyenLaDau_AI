@@ -5,6 +5,7 @@ import logging
 from app.common.doc_parser import doc_parser
 from app.domains.cv.schemas import CvRateResponse, CvParseResponse
 from app.domains.cv.grader import cv_grader
+from app.common.config import settings
 
 # Router for CV evaluation and parsing
 cv_router = APIRouter(tags=["CV Analysis & Rating"])
@@ -12,8 +13,9 @@ logger = logging.getLogger(__name__)
 
 
 async def read_cv(file: UploadFile) -> bytes:
-    content = await file.read(doc_parser.MAX_FILE_BYTES + 1)
-    if len(content) > doc_parser.MAX_FILE_BYTES:
+    limit = min(settings.MAX_UPLOAD_BYTES, doc_parser.MAX_FILE_BYTES)
+    content = await file.read(limit + 1)
+    if len(content) > limit:
         raise HTTPException(status_code=413, detail="CV exceeds the 10 MiB limit")
     return content
 

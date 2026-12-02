@@ -60,10 +60,11 @@ def make_app(monkeypatch):
 def test_ticket_signature_expiry_and_purpose(monkeypatch):
     app = make_app(monkeypatch)
     valid = ticket()
-    assert call(app, "/rag/query", authorization="Bearer " + valid) == 200
-    assert call(app, "/rag/query", authorization="Bearer " + valid[:-1] + "x") == 401
-    assert call(app, "/rag/query", authorization="Bearer " + ticket(expiry=int(time.time()) - 1)) == 401
-    assert call(app, "/rag/query", authorization="Bearer " + ticket(purpose="preview")) == 403
+    assert call(app, "/mock-interview/voice-preview", authorization="Bearer " + valid) == 200
+    assert call(app, "/mock-interview/voice-preview", authorization="Bearer " + valid[:-1] + "x") == 401
+    assert call(app, "/mock-interview/voice-preview", authorization="Bearer " + ticket(expiry=int(time.time()) - 1)) == 401
+    assert call(app, "/rag/query", authorization="Bearer " + valid) == 401
+    assert call(app, "/rag/query", authorization="Bearer " + ticket(purpose="preview")) == 401
     assert call(app, "/mock-interview/voice-preview", query=("token=" + valid).encode()) == 401
 
 
@@ -71,9 +72,9 @@ def test_session_and_internal_boundaries(monkeypatch):
     app = make_app(monkeypatch)
     valid = ticket()
     assert call(app, "/proctor/reset", authorization="Bearer " + valid,
-                query=b"session_id=someone-else") == 403
+                query=b"session_id=someone-else") == 401
     assert call(app, "/proctor/reset", authorization="Bearer " + valid,
-                query=b"session_id=session-1") == 403
+                query=b"session_id=session-1") == 401
     assert call(app, "/proctor/reset", internal=SECRET,
                 query=b"session_id=session-1") == 200
     assert call(app, "/stt/transcriptions", authorization="Bearer " + valid) == 401
@@ -82,7 +83,7 @@ def test_session_and_internal_boundaries(monkeypatch):
 
 def test_body_limit_is_applied_before_handler(monkeypatch):
     app = make_app(monkeypatch)
-    assert call(app, "/rag/query", authorization="Bearer " + ticket(),
+    assert call(app, "/rag/query", internal=SECRET,
                 length=1024 * 1024 + 1) == 413
 
 

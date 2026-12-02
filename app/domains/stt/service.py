@@ -15,7 +15,8 @@ MODEL = settings.STT_MODEL
 MAX_BYTES = 10 * 1024 * 1024
 MAX_SECONDS = 120
 SEGMENT_SECONDS = 25
-SILENCE_RMS = 0.0001
+SILENCE_RMS = 0.006
+MIN_ACTIVE_SECONDS = 0.18
 CONFIG = {"model": MODEL, "language": None, "task": "transcribe",
           "num_beams": 1, "max_new_tokens": 225}
 
@@ -83,16 +84,30 @@ class WhisperSttService:
             decode_language = None if settings.STT_AUTO_DETECT_LANGUAGE else ("english" if language == "en" else "vietnamese")
             for offset in range(0, len(waveform), SEGMENT_SECONDS * 16000):
                 chunk = waveform[offset:offset + SEGMENT_SECONDS * 16000]
-                silent = float(np.sqrt(np.mean(chunk ** 2))) < SILENCE_RMS
+                # Whisper can produce plausible words from quiet rooms and brief clicks.
+                # Require sustained audible energy before running inference.
+                frame_size = 320  # 20 ms at 16 kHz
+                frames = [chunk[index:index + frame_size] for index in range(0, len(chunk), frame_size)]
+                active_frames = [index for index, frame in enumerate(frames)
+                                 if float(np.sqrt(np.mean(frame ** 2))) >= SILENCE_RMS]
+                active_seconds = sum(len(frames[index]) / 16000 for index in active_frames)
+                silent = active_seconds < MIN_ACTIVE_SECONDS
+                if not silent:
+                    # Keep 200 ms around the first and last activity, but do not
+                    # send long leading/trailing room silence into Whisper.
+                    inference_start = max(0, active_frames[0] * frame_size - 3200)
+                    inference_end = min(len(chunk), (active_frames[-1] + 1) * frame_size + 3200)
+                    inference_chunk = chunk[inference_start:inference_end]
                 result = ({"hypothesis_raw": "", "inference_s": 0.0} if silent else
-                          self.runner.transcribe_waveform(chunk, decode_language))
+                          self.runner.transcribe_waveform(inference_chunk, decode_language))
                 inference_s += result["inference_s"]
                 segments.append({"start_s": offset / 16000, "end_s": (offset + len(chunk)) / 16000,
                                  "text": result["hypothesis_raw"], "silence_skipped": silent})
             self.last_error = None
             config = {**CONFIG, "language": language, "segment_seconds": SEGMENT_SECONDS,
                       "decode_language": decode_language or "auto",
-                      "silence_rms": SILENCE_RMS, "revision": settings.STT_MODEL_REVISION,
+                      "silence_rms": SILENCE_RMS, "min_active_seconds": MIN_ACTIVE_SECONDS,
+                      "revision": settings.STT_MODEL_REVISION,
                       "device": self.device, "dtype": "float16" if self.device == "cuda" else "float32"}
             return {"text": " ".join(part["text"] for part in segments if part["text"]),
                     "audio_duration_s": duration, "decode_resample_s": decode_s,

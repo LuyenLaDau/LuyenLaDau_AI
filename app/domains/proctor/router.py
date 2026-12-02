@@ -1,227 +1,167 @@
-"""
-FastAPI Router & WebSocket Endpoint for Live Anti-Fraud Interview Proctoring.
-"""
-
-import sys
-import time
-import json
+"""Camera monitoring isolated by authenticated session tickets."""
+import asyncio
 import base64
 import io
-import logging
+import json
 import threading
-import cv2
-import numpy as np
-from PIL import Image
-from typing import Optional, Dict
+import time
+from typing import Optional
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, HTTPException, Query
-from fastapi.responses import JSONResponse
-
-from app.domains.proctor.engine import FaceProctorEngine
-from app.domains.proctor.schemas import ProctorConfigModel, ProctorAuditReport
+from app.common.access import verify_ticket, bearer_token
+from app.common import access as ai_access
 from app.domains.proctor.tracker import TwoStageViolationTracker
 from app.common.config import settings
 from app.common.redis_client import get_redis
 from app.domains.proctor.store import load_tracker, save_tracker
 
-logger = logging.getLogger(__name__)
-
-# Router for REST endpoints
 proctor_router = APIRouter(prefix="/proctor", tags=["Interview Proctoring"])
-
-# Standalone Router for WebSocket
 ws_proctor_router = APIRouter(tags=["WebSocket Proctoring"])
-
-# Singleton engine instance (stateless detector)
-engine: FaceProctorEngine = None
-
-# Multi-session trackers registry: session_id -> TwoStageViolationTracker
-session_trackers: Dict[str, TwoStageViolationTracker] = {}
-tracker_last_seen: Dict[str, float] = {}
-tracker_lock = threading.Lock()
-TRACKER_TTL_SECONDS = 3 * 60 * 60
-MAX_TRACKERS = 1000
+engine = None
+_engine_lock = threading.Lock()
+session_trackers = {}
+_tracker_lock = threading.RLock()
 MAX_FRAME_BYTES = 512 * 1024
 MAX_FRAME_PIXELS = 1920 * 1080
-MIN_FRAME_INTERVAL = 0.1
 
 
-def decode_frame(raw_bytes: bytes):
-    if not raw_bytes or len(raw_bytes) > MAX_FRAME_BYTES:
-        return None
-    try:
-        with Image.open(io.BytesIO(raw_bytes)) as image:
-            if image.width * image.height > MAX_FRAME_PIXELS:
-                return None
-        frame = cv2.imdecode(np.frombuffer(raw_bytes, np.uint8), cv2.IMREAD_COLOR)
-        if frame is None or frame.shape[0] * frame.shape[1] > MAX_FRAME_PIXELS:
-            return None
-        return frame
-    except (ValueError, OSError):
-        return None
-
-
-def get_engine() -> FaceProctorEngine:
+def get_engine():
     global engine
     if engine is None:
-        engine = FaceProctorEngine()
+        with _engine_lock:
+            if engine is None:
+                from app.domains.proctor.engine import FaceProctorEngine
+                engine = FaceProctorEngine()
     return engine
 
 
-def get_tracker(session_id: Optional[str] = None, mode: Optional[str] = None) -> TwoStageViolationTracker:
-    """
-    Returns an isolated TwoStageViolationTracker for each session_id.
-    Mode 'calibration' uses an isolated, ephemeral preview tracker that does not affect interview reports.
-    """
-    global session_trackers
-    eng = get_engine()
-
+def get_tracker(session_id: str, started_at=None):
     if not session_id:
-        raise ValueError("session_id is required")
-    sid = f"calibration_{session_id}" if mode == "calibration" else session_id
-    now = time.monotonic()
-    with tracker_lock:
-        expired = [key for key, seen in tracker_last_seen.items() if now - seen > TRACKER_TTL_SECONDS]
-        for key in expired:
-            session_trackers.pop(key, None)
-            tracker_last_seen.pop(key, None)
-        if sid not in session_trackers:
-            if len(session_trackers) >= MAX_TRACKERS:
-                raise HTTPException(status_code=429, detail="Too many active proctor sessions")
-            session_trackers[sid] = load_tracker(sid, TwoStageViolationTracker(
-                warning_seconds=eng.config.warning_duration_seconds,
-                penalty_seconds=eng.config.penalty_duration_seconds,
-                penalty_rate=eng.config.penalty_rate,
-            ))
-        tracker_last_seen[sid] = now
-        return session_trackers[sid]
+        raise HTTPException(422, "session_id is required")
+    now = time.time()
+    with _tracker_lock:
+        for key, tracker in list(session_trackers.items()):
+            if now - tracker.last_frame_at > 7500:
+                session_trackers.pop(key, None)
+        if session_id not in session_trackers:
+            if len(session_trackers) >= 1000:
+                raise HTTPException(503, "Monitoring service is at capacity")
+            tracker = TwoStageViolationTracker()
+            if started_at is not None:
+                tracker.session_start_time = min(now, float(started_at))
+                tracker.last_frame_at = tracker.session_start_time
+            session_trackers[session_id] = load_tracker(session_id, tracker)
+        return session_trackers[session_id]
 
 
 @proctor_router.get("/config")
 def get_config():
-    """Lấy các ngưỡng cấu hình giám sát camera hiện tại."""
-    eng = get_engine()
-    cfg = eng.config
-    return {
-        "status": "success",
-        "config": cfg.model_dump()
-    }
+    try:
+        return {"status": "success", "config": get_engine().config.model_dump()}
+    except Exception:
+        raise HTTPException(503, "Camera model is unavailable")
 
 
-@proctor_router.get("/audit-report", response_model=ProctorAuditReport)
-def get_audit_report(session_id: str = Query(..., min_length=1, max_length=128)):
-    """Lấy biên bản trung thực tổng kết của phiên phỏng vấn theo session_id."""
-    if session_id not in session_trackers:
+@proctor_router.get("/audit-report")
+def get_audit_report(session_id: str = Query(...)):
+    tracker = session_trackers.get(session_id)
+    if tracker is None:
         cache = get_redis()
         if cache is None or not cache.exists("ai:proctor:" + session_id):
-            raise HTTPException(status_code=404, detail="Proctor session not found")
-    tracker = get_tracker(session_id)
+            raise HTTPException(404, "No monitoring data for this interview")
+        tracker = get_tracker(session_id)
     return tracker.get_audit_report()
 
 
 @proctor_router.post("/reset")
-def reset_proctor_session(session_id: str = Query(..., min_length=1, max_length=128)):
-    """Đặt lại trạng thái giám sát và điểm trung thực cho phiên phỏng vấn mới."""
-    tracker = get_tracker(session_id)
-    tracker.reset()
-    save_tracker(session_id, tracker)
-    return {
-        "status": "success",
-        "message": "Đã đặt lại trạng thái giám sát trung thực thành công."
-    }
+def reset_proctor_session(session_id: str = Query(...)):
+    # This route is service-key only; browsers cannot reset or erase interview evidence.
+    with _tracker_lock:
+        tracker = get_tracker(session_id)
+        if tracker.frames_received:
+            raise HTTPException(409, "An active monitoring session cannot be reset")
+        save_tracker(session_id, tracker)
+    return {"status": "success"}
+
+
+def process_image(raw, tracker):
+    import cv2
+    import numpy as np
+    from PIL import Image
+    if not raw or len(raw) > MAX_FRAME_BYTES:
+        raise ValueError("Camera frame too large")
+    # Inspect dimensions before OpenCV allocates the decoded image.
+    with Image.open(io.BytesIO(raw)) as image:
+        if image.width * image.height > MAX_FRAME_PIXELS:
+            raise ValueError("Invalid camera dimensions")
+    frame = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
+    if frame is None or frame.shape[0] > 1080 or frame.shape[1] > 1920:
+        raise ValueError("Invalid camera image")
+    face_engine = get_engine()
+    with _engine_lock:
+        return face_engine.process_frame(frame, timestamp=time.time(), tracker=tracker)
 
 
 @ws_proctor_router.websocket("/ws/proctor")
-async def websocket_proctor_endpoint(
-    websocket: WebSocket,
-    session_id: Optional[str] = Query(None),
-    mode: Optional[str] = Query(None)
-):
-    """
-    WebSocket endpoint tốc độ cao tiếp nhận khung hình camera từ React client.
-    Hỗ trợ query parameters:
-      - session_id: Định danh phiên phỏng vấn cô lập.
-      - mode: 'interview' hoặc 'calibration' (căn chỉnh không phạt điểm).
-    """
-    origin = websocket.headers.get("origin")
-    allowed_origins = {value.strip() for value in settings.CORS_ALLOWED_ORIGINS.split(",")}
-    if origin and origin not in allowed_origins:
-        await websocket.close(code=1008)
-        return
-    if not session_id and mode != "calibration":
-        await websocket.close(code=1008)
-        return
-    if mode == "calibration":
-        claims = websocket.scope.get("state", {}).get("ai_claims", {})
-        if claims.get("purpose") != "internal":
-            session_id = claims.get("session_id")
-    await websocket.accept(subprotocol=websocket.scope.get("state", {}).get("ai_subprotocol"))
-    eng = get_engine()
-    active_tracker = get_tracker(session_id, mode)
-
-    # For calibration preview connections, automatically start fresh
-    if mode == "calibration":
-        active_tracker.reset()
-
-    prev_time = time.monotonic() - MIN_FRAME_INTERVAL
-    server_fps = 0.0
-
+async def websocket_proctor_endpoint(websocket: WebSocket, session_id: Optional[str] = Query(None), mode: Optional[str] = Query(None)):
     try:
+        origin = websocket.headers.get("origin")
+        if origin and origin not in {value.strip() for value in settings.CORS_ALLOWED_ORIGINS.split(",")}:
+            raise HTTPException(403, "Origin is not allowed")
+        claims = websocket.scope.get("state", {}).get("ai_claims")
+        if not claims or claims.get("purpose") == "internal":
+            claims = verify_ticket(bearer_token(websocket.headers, websocket.query_params),
+                                   ("preview",) if mode == "calibration" else ("interview",))
+        sid = claims["session_id"]
+        if mode != "calibration" and session_id != sid:
+            raise HTTPException(403, "Session mismatch")
+        await ai_access.require_media_access(claims)
+    except HTTPException:
+        await websocket.close(code=4401)
+        return
+    await websocket.accept(subprotocol=websocket.scope.get("state", {}).get("ai_subprotocol"))
+    policy_checked_at = time.monotonic()
+    try:
+        tracker = TwoStageViolationTracker() if mode == "calibration" else await asyncio.to_thread(
+            get_tracker, sid, claims.get("session_started_at"))
+        await asyncio.to_thread(get_engine)
+        last_frame_at = 0.0
         while True:
             message = await websocket.receive()
-            frame = None
-
-            if "bytes" in message and message["bytes"]:
-                raw_bytes = message["bytes"]
-                if len(raw_bytes) > MAX_FRAME_BYTES:
+            if message.get("type") == "websocket.disconnect":
+                break
+            if claims["exp"] <= time.time():
+                await websocket.close(code=4401)
+                return
+            if time.monotonic() - policy_checked_at >= 5:
+                await ai_access.require_media_access(claims)
+                policy_checked_at = time.monotonic()
+            raw = message.get("bytes")
+            if raw is None:
+                if len(message.get("text", "")) > MAX_FRAME_BYTES * 2:
                     await websocket.close(code=1009)
-                    break
-                frame = decode_frame(raw_bytes)
-
-            elif "text" in message and message["text"]:
-                text_data = message["text"]
-                if len(text_data) > MAX_FRAME_BYTES * 2:
-                    await websocket.close(code=1009)
-                    break
-                try:
-                    payload = json.loads(text_data)
-                    action = payload.get("action")
-                    if action == "reset":
-                        if mode != "calibration":
-                            await websocket.close(code=1008)
-                            break
-                        active_tracker.reset()
-                        await websocket.send_text(json.dumps({
-                            "type": "reset_ack",
-                            "message": "Đã đặt lại trạng thái giám sát"
-                        }))
-                        continue
-
-                    img_data = payload.get("image", "")
-                    if img_data.startswith("data:"):
-                        img_data = img_data.split(",", 1)[1]
-                    raw_bytes = base64.b64decode(img_data, validate=True)
-                    frame = decode_frame(raw_bytes)
-                except Exception as parse_ex:
-                    logger.warning("WebSocket proctor frame rejected: %s", type(parse_ex).__name__)
-
-            if frame is None:
-                await websocket.send_text(json.dumps({"error": "Dữ liệu khung hình không hợp lệ"}))
-                continue
-
+                    return
+                data = json.loads(message.get("text", "{}"))
+                if data.get("action"):
+                    await websocket.close(code=1008, reason="Control actions are not permitted")
+                    return
+                encoded = data.get("image", "").split(",")[-1]
+                raw = base64.b64decode(encoded, validate=True)
+            if len(raw) > MAX_FRAME_BYTES:
+                await websocket.close(code=1009)
+                return
             now = time.monotonic()
-            if now - prev_time < MIN_FRAME_INTERVAL:
+            if now - last_frame_at < 0.1:
                 continue
-            dt = max(0.001, now - prev_time)
-            server_fps = 0.85 * server_fps + 0.15 * (1.0 / dt)
-            prev_time = now
-
-            result = eng.process_frame(frame, timestamp=time.time(), tracker=active_tracker)
-            save_tracker(f"calibration_{session_id}" if mode == "calibration" else session_id, active_tracker)
-            result["server_fps"] = round(server_fps, 1)
-
-            await websocket.send_text(json.dumps(result))
-
+            last_frame_at = now
+            result = await asyncio.to_thread(process_image, raw, tracker)
+            if mode != "calibration":
+                await asyncio.to_thread(save_tracker, sid, tracker)
+            await websocket.send_json(result)
     except WebSocketDisconnect:
-        logger.info("[WS Proctor] Client ngắt kết nối WebSocket proctor.")
-    except Exception as e:
-        logger.error("WebSocket proctor failed: %s", type(e).__name__)
+        return
+    except Exception:
+        try:
+            await websocket.send_json({"type": "error", "message": "Camera monitoring unavailable"})
+            await websocket.close(code=1011)
+        except RuntimeError:
+            pass
