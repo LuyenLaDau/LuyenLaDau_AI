@@ -151,8 +151,10 @@ async def websocket_proctor_endpoint(websocket: WebSocket, session_id: Optional[
                 return
             now = time.monotonic()
             if now - last_frame_at < 0.1:
-                continue
-            last_frame_at = now
+                # A client may wait for this reply before sending its next frame.
+                # Pace inference without silently dropping the outstanding request.
+                await asyncio.sleep(0.1 - (now - last_frame_at))
+            last_frame_at = time.monotonic()
             result = await asyncio.to_thread(process_image, raw, tracker)
             if mode != "calibration":
                 await asyncio.to_thread(save_tracker, sid, tracker)
