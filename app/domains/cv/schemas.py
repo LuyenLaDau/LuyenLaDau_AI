@@ -98,3 +98,4 @@ class CvRateResponse(BaseModel):
     status: str = Field(default="success")
     data: Optional[CvRateResponseData] = None
     message: Optional[str] = None
+    error_code: Optional[str] = None

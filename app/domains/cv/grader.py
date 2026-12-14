@@ -6,7 +6,7 @@ import logging
 from typing import Dict, Any, List, Optional
 from pydantic import BaseModel, Field
 
-from app.common.doc_parser import doc_parser
+from app.common.doc_parser import CvTextExtractionError, doc_parser
 from app.common.llm.client import api_llm_client
 from app.common.llm.json_parser import extract_json_payload
 from app.common.ml.embeddings import embedding_engine
@@ -77,27 +77,41 @@ class CvGrader:
         target_role: str,
         job_description: Optional[str] = None
     ) -> CvRateResponse:
+        stage = "document"
         try:
             # 1. Parse raw PDF/DOCX to clean structured Markdown
-            raw_markdown = doc_parser.parse_bytes_to_markdown(file_bytes, filename)
+            try:
+                raw_markdown = doc_parser.parse_bytes_to_markdown(file_bytes, filename)
+            except ValueError as error:
+                logging.getLogger(__name__).warning("CV document validation failed: %s", type(error).__name__)
+                return CvRateResponse(status="error", error_code="CV_INVALID_DOCUMENT",
+                    message="File CV không phải PDF/DOCX hợp lệ. Vui lòng kiểm tra file hoặc xuất lại từ bản gốc.")
+            except CvTextExtractionError:
+                return CvRateResponse(status="error", error_code="CV_TEXT_UNREADABLE",
+                    message="CV không có văn bản đọc được. Vui lòng dùng PDF có thể chọn/sao chép chữ hoặc file DOCX.")
             if not raw_markdown or len(raw_markdown.strip()) < 20:
                 return CvRateResponse(
                     status="error",
+                    error_code="CV_TEXT_UNREADABLE",
                     message="Không thể trích xuất nội dung từ file CV. Vui lòng kiểm tra file không bị scan ảnh hay rỗng."
                 )
 
             # 2. Stage 1: Structural Extraction
+            stage = "structure"
             stage1_data, bullet_map = self._extract_structure(raw_markdown, target_role, filename)
 
             # 3. Extract skills from Job Description (if provided) or target role
+            stage = "requirements"
             jd_skills = self._extract_jd_skills(target_role, job_description)
 
             # 4. Hard Skills Bipartite Alignment (40% Weight)
+            stage = "skill_matching"
             cv_skills = stage1_data.extracted_skills
             skill_eval = compute_bipartite_skill_coverage(jd_skills, cv_skills, embedding_engine=embedding_engine)
             hard_skill_score = skill_eval["hard_skill_score"] # 0 - 100
 
             # 5. Stage 2: Deep Qualitative Rubric & Red-Pen Annotations
+            stage = "rubrics"
             stage2_data = self._evaluate_deep_rubrics(
                 structured_cv=stage1_data,
                 bullet_map=bullet_map,
@@ -231,9 +245,10 @@ class CvGrader:
             return CvRateResponse(status="success", data=response_data)
 
         except Exception as e:
-            logging.getLogger(__name__).error("CV grading failed: %s", type(e).__name__)
+            logging.getLogger(__name__).error("CV grading failed at %s: %s", stage, type(e).__name__)
             return CvRateResponse(
                 status="error",
+                error_code="CV_GRADING_FAILED",
                 message="Hệ thống AI không thể hoàn tất phân tích CV"
             )
 

@@ -2,7 +2,7 @@ from fastapi import APIRouter, HTTPException, UploadFile, File, Form
 from typing import Optional
 from starlette.concurrency import run_in_threadpool
 import logging
-from app.common.doc_parser import doc_parser
+from app.common.doc_parser import CvTextExtractionError, doc_parser
 from app.domains.cv.schemas import CvRateResponse, CvParseResponse
 from app.domains.cv.grader import cv_grader
 from app.common.config import settings
@@ -67,6 +67,9 @@ async def parse_cv_to_markdown(file: UploadFile = File(...)):
         return CvParseResponse(status="success", markdown_text=markdown_text)
     except ValueError as e:
         return CvParseResponse(status="error", markdown_text=None, message=str(e))
+    except CvTextExtractionError:
+        return CvParseResponse(status="error", markdown_text=None,
+            message="CV không có văn bản đọc được. Vui lòng dùng PDF có thể chọn/sao chép chữ hoặc file DOCX.")
     except RuntimeError as e:
         logger.warning("CV parser rejected a document: %s", type(e).__name__)
         return CvParseResponse(status="error", markdown_text=None, message="CV cannot be parsed")

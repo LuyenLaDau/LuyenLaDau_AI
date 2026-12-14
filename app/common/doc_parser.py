@@ -5,6 +5,10 @@ import zipfile
 import multiprocessing
 
 
+class CvTextExtractionError(RuntimeError):
+    """A converted CV contains no readable text."""
+
+
 def _convert_document(path: str, connection) -> None:
     """Run third-party document parsing outside the API worker process."""
     try:
@@ -26,6 +30,7 @@ def _convert_document(path: str, connection) -> None:
 
 class DocParser:
     MAX_FILE_BYTES = 10 * 1024 * 1024
+    MAX_PDF_HEADER_BYTES = 1024
     MAX_DOCX_UNCOMPRESSED_BYTES = 20 * 1024 * 1024
     MAX_DOCX_ENTRIES = 1000
     """
@@ -49,7 +54,11 @@ class DocParser:
             )
 
         if filename_lower.endswith(".pdf"):
-            if not file_bytes.startswith(b"%PDF-"):
+            # Some exporters place whitespace or a UTF-8 BOM before the PDF header.
+            # Keep the original bytes for conversion so PDF cross-reference offsets stay intact.
+            header_offset = file_bytes.find(b"%PDF-", 0, self.MAX_PDF_HEADER_BYTES)
+            prefix = file_bytes[:header_offset] if header_offset >= 0 else b""
+            if header_offset < 0 or prefix.strip(b"\x00\t\n\f\r ") not in (b"", b"\xef\xbb\xbf"):
                 raise ValueError("File is not a PDF")
         else:
             if not zipfile.is_zipfile(io.BytesIO(file_bytes)):
@@ -93,7 +102,7 @@ class DocParser:
                 child.close()
 
             if not markdown_text or not markdown_text.strip():
-                raise RuntimeError(
+                raise CvTextExtractionError(
                     "MarkItDown returned empty text. The file may be image-scanned or corrupted."
                 )
 
