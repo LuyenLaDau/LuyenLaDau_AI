@@ -20,6 +20,8 @@ class StreamSentenceSplitter:
     }
 
     def __init__(self, first_sentence_min_words: int = 5, first_sentence_max_words: int = 10):
+        if first_sentence_min_words < 1 or first_sentence_max_words < first_sentence_min_words:
+            raise ValueError("Invalid first sentence word bounds")
         self.buffer: str = ""
         self.sentence_count: int = 0
         self.first_sentence_min_words = first_sentence_min_words
@@ -63,16 +65,28 @@ class StreamSentenceSplitter:
 
         # 1. First-sentence accelerator:
         # If this is the very first sentence, allow splitting at a comma, colon, or punctuation
-        # once we hit 5-10 words so TTS can fire audio ASAP!
+        # once we hit min..max words so TTS can fire audio ASAP!
         if self.sentence_count == 0 and len(words) >= self.first_sentence_min_words:
             for match in re.finditer(r"([,;:!?.])", self.buffer):
+                if match.group(1) == "." and not self._is_safe_dot_split(
+                    self.buffer[: match.start()], self.buffer[match.end() :]
+                ):
+                    continue
                 idx = match.end()
                 candidate = self.buffer[:idx].strip()
                 candidate_words = candidate.split()
-                if len(candidate_words) >= self.first_sentence_min_words:
+                if self.first_sentence_min_words <= len(candidate_words) <= self.first_sentence_max_words:
                     self.buffer = self.buffer[idx:].lstrip()
                     self.sentence_count += 1
                     return self._ensure_proper_punctuation(candidate)
+
+            complete_words = list(re.finditer(r"\S+\s+", self.buffer))
+            if len(complete_words) >= self.first_sentence_max_words:
+                idx = complete_words[self.first_sentence_max_words - 1].end()
+                candidate = self.buffer[:idx].strip()
+                self.buffer = self.buffer[idx:].lstrip()
+                self.sentence_count += 1
+                return self._ensure_proper_punctuation(candidate)
 
         # 2. Standard sentence boundary detection (. ? ! \n)
         for i, char in enumerate(self.buffer):
